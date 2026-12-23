@@ -1,15 +1,14 @@
-import { useState } from "react";
+import { useEditorStore } from "@/store/EditorStore";
 import { cn } from "@/lib/utils";
 
 type Props = {
-  initialBody: string;
   wide: boolean;
   onChangeMarkdown: (markdown: string) => void;
 };
 
 /** Plain-markdown editing mode; shares the save pipeline with the rich editor. */
-const SourceEditor = ({ initialBody, wide, onChangeMarkdown }: Props) => {
-  const [text, setText] = useState(initialBody);
+const SourceEditor = ({ wide, onChangeMarkdown }: Props) => {
+  const text = useEditorStore((s) => s.liveBody);
 
   return (
     <div className="min-h-0 w-full flex-1 overflow-y-auto px-6 py-4">
@@ -19,10 +18,7 @@ const SourceEditor = ({ initialBody, wide, onChangeMarkdown }: Props) => {
           !wide && "max-w-3xl"
         )}
         value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          onChangeMarkdown(e.target.value);
-        }}
+        onChange={(e) => onChangeMarkdown(e.target.value)}
         placeholder="Write some markdown…"
         spellCheck={false}
         autoFocus

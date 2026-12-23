@@ -13,6 +13,7 @@ export type Frontmatter = {
 };
 
 export type NoteFile = {
+  version: string;
   frontmatter: Frontmatter;
   body: string;
 };

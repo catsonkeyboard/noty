@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { vaultApi } from "@/lib/tauri";
 import type { TreeNode } from "@/types/vault";
+import { useEditorStore } from "./EditorStore";
 import { useSettingsStore } from "./SettingsStore";
 
 type VaultState = {
@@ -23,7 +24,36 @@ type VaultState = {
 
 const vault = () => useSettingsStore.getState().vaultPath;
 
+let treeRequest = 0;
 let revealTimer: NodeJS.Timeout | number | null = null;
+
+// Apply file operations and their tab/tree effects together, not in each UI caller.
+async function mutate(
+  action: (root: string) => Promise<string | void>,
+  options: { existing?: string; expand?: string } = {},
+): Promise<string | null> {
+  const root = vault();
+  if (!root) return null;
+  const { existing, expand } = options;
+  const editor = useEditorStore.getState();
+  if (existing && !(await editor.flush())) return null;
+  if (vault() !== root) return null;
+  try {
+    const result = await action(root);
+    if (vault() !== root) return null;
+    if (existing) {
+      if (result) editor.handleRename(existing, result);
+      else editor.handleDelete(existing);
+    }
+    const store = useVaultStore.getState();
+    if (expand) store.expandDir(expand);
+    await store.loadTree();
+    return vault() === root && result ? result : null;
+  } catch (e) {
+    if (vault() === root) useVaultStore.setState({ error: String(e) });
+    return null;
+  }
+}
 
 export const useVaultStore = create<VaultState>()((set, get) => ({
   tree: [],
@@ -35,12 +65,13 @@ export const useVaultStore = create<VaultState>()((set, get) => ({
   loadTree: async () => {
     const v = vault();
     if (!v) return;
+    const request = ++treeRequest;
     set({ loading: true, error: null });
     try {
       const tree = await vaultApi.listVault(v);
-      set({ tree, loading: false });
+      if (v === vault() && request === treeRequest) set({ tree, loading: false });
     } catch (e) {
-      set({ error: String(e), loading: false });
+      if (v === vault() && request === treeRequest) set({ error: String(e), loading: false });
     }
   },
 
@@ -73,67 +104,20 @@ export const useVaultStore = create<VaultState>()((set, get) => ({
     revealTimer = setTimeout(() => set({ revealedPath: null }), 1200);
   },
 
-  createNote: async (dir, title) => {
-    const v = vault();
-    if (!v) return null;
-    try {
-      const path = await vaultApi.createNote(v, dir, title);
-      get().expandDir(dir);
-      await get().loadTree();
-      return path;
-    } catch (e) {
-      set({ error: String(e) });
-      return null;
-    }
-  },
+  createNote: (dir, title) =>
+    mutate((v) => vaultApi.createNote(v, dir, title), { expand: dir }),
 
   createFolder: async (dir, name) => {
-    const v = vault();
-    if (!v) return;
-    try {
-      await vaultApi.createFolder(v, dir, name);
-      get().expandDir(dir);
-      await get().loadTree();
-    } catch (e) {
-      set({ error: String(e) });
-    }
+    await mutate((v) => vaultApi.createFolder(v, dir, name), { expand: dir });
   },
 
-  rename: async (path, newName) => {
-    const v = vault();
-    if (!v) return null;
-    try {
-      const newPath = await vaultApi.renameEntry(v, path, newName);
-      await get().loadTree();
-      return newPath;
-    } catch (e) {
-      set({ error: String(e) });
-      return null;
-    }
-  },
+  rename: (path, name) =>
+    mutate((v) => vaultApi.renameEntry(v, path, name), { existing: path }),
 
   remove: async (path) => {
-    const v = vault();
-    if (!v) return;
-    try {
-      await vaultApi.deleteEntry(v, path);
-      await get().loadTree();
-    } catch (e) {
-      set({ error: String(e) });
-    }
+    await mutate((v) => vaultApi.deleteEntry(v, path), { existing: path });
   },
 
-  move: async (from, toDir) => {
-    const v = vault();
-    if (!v) return null;
-    try {
-      const newPath = await vaultApi.moveEntry(v, from, toDir);
-      get().expandDir(toDir);
-      await get().loadTree();
-      return newPath;
-    } catch (e) {
-      set({ error: String(e) });
-      return null;
-    }
-  },
+  move: (from, toDir) =>
+    mutate((v) => vaultApi.moveEntry(v, from, toDir), { existing: from, expand: toDir }),
 }));

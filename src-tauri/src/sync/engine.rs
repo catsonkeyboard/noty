@@ -3,16 +3,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::state::Snapshot;
 
 /// A file on disk, as seen by the local scan.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LocalFile {
-    pub mtime: i64,
+    pub mtime: u128,
+    pub digest: String,
     pub size: u64,
 }
 
 /// A file on the server, as seen by PROPFIND.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RemoteFile {
     pub etag: String,
+    pub digest: String,
     pub size: u64,
 }
 
@@ -59,13 +61,16 @@ pub fn plan(
         let r = remote.get(path);
         let s = snapshot.get(path);
 
+        if matches!((l,r),(Some(l),Some(r)) if l.digest==r.digest) {
+            continue;
+        }
         let local_changed = match (l, s) {
-            (Some(l), Some(s)) => l.mtime != s.local_mtime || l.size != s.size,
+            (Some(l), Some(s)) => l.digest != s.digest,
             (Some(_), None) => true,
             _ => false,
         };
         let remote_changed = match (r, s) {
-            (Some(r), Some(s)) => r.etag != s.etag,
+            (Some(r), Some(s)) => r.digest != s.digest,
             (Some(_), None) => true,
             _ => false,
         };
@@ -107,22 +112,25 @@ pub fn plan(
 
 use std::path::Path;
 
-fn mtime_secs(meta: &std::fs::Metadata) -> i64 {
+fn mtime_ns(meta: &std::fs::Metadata) -> u128 {
     meta.modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
+        .map(|d| d.as_nanos())
         .unwrap_or(0)
 }
 
 /// Walk the vault; skip hidden entries and leftover atomic-write .tmp files.
 pub fn scan_local(root: &Path) -> Result<BTreeMap<String, LocalFile>, String> {
     let mut files = BTreeMap::new();
-    let walker = walkdir::WalkDir::new(root).into_iter().filter_entry(|e| {
-        e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.')
-    });
+    let walker = walkdir::WalkDir::new(root)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
     for entry in walker {
         let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().is_symlink() {
+            return Err("unsafe vault path".into());
+        }
         if !entry.file_type().is_file() {
             continue;
         }
@@ -134,9 +142,20 @@ pub fn scan_local(root: &Path) -> Result<BTreeMap<String, LocalFile>, String> {
             .path()
             .strip_prefix(root)
             .map_err(|e| e.to_string())?
-            .to_string_lossy()
-            .replace('\\', "/");
-        files.insert(rel, LocalFile { mtime: mtime_secs(&meta), size: meta.len() });
+            .to_str()
+            .ok_or("invalid path")?
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        if rel.contains(['\\', ':']) {
+            return Err("invalid path".into());
+        }
+        files.insert(
+            rel,
+            LocalFile {
+                mtime: mtime_ns(&meta),
+                size: meta.len(),
+                digest: version::current(entry.path())?.ok_or("note_conflict")?,
+            },
+        );
     }
     Ok(files)
 }
@@ -160,7 +179,7 @@ fn parent_dirs(rel: &str) -> Vec<String> {
 /// original; appends " 1", " 2", … when the name is taken. Returns the
 /// vault-relative path of the copy.
 fn write_conflict_copy(vault_root: &Path, rel: &str, bytes: &[u8]) -> Result<String, String> {
-    let abs = vault_root.join(rel);
+    let abs = local_path(vault_root, rel)?;
     let dir = abs.parent().unwrap_or(vault_root).to_path_buf();
     let stem = abs
         .file_stem()
@@ -176,12 +195,12 @@ fn write_conflict_copy(vault_root: &Path, rel: &str, bytes: &[u8]) -> Result<Str
     };
     let mut candidate = make("");
     let mut i = 1;
-    while candidate.exists() {
+    while candidate.exists() || candidate.is_symlink() {
         candidate = make(&format!(" {i}"));
         i += 1;
     }
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::write(&candidate, bytes).map_err(|e| e.to_string())?;
+    storage::commit(&candidate, bytes, None)?;
     Ok(candidate
         .strip_prefix(vault_root)
         .map_err(|e| e.to_string())?
@@ -192,12 +211,15 @@ fn write_conflict_copy(vault_root: &Path, rel: &str, bytes: &[u8]) -> Result<Str
 use serde::Serialize;
 use tauri::Emitter;
 
-use super::state::{self, FileState};
+use super::state::FileState;
 use super::webdav::WebdavClient;
 
 #[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncSummary {
+    pub preview: Option<Preview>,
+    pub paused: bool,
+    pub skipped: Vec<String>,
     pub uploaded: u32,
     /// Vault-relative paths written locally (downloads + conflict copies).
     pub downloaded: Vec<String>,
@@ -245,145 +267,356 @@ struct ProgressPayload {
     path: String,
 }
 
+use super::{
+    safety::{self, Preview},
+    state::{History, Target},
+    webdav::strong,
+};
+use crate::{
+    storage,
+    vault::{checked_path, fs_ops::trash_file, version},
+};
+
+fn local_path(root: &Path, p: &str) -> Result<std::path::PathBuf, String> {
+    checked_path(root, Path::new(p))
+}
+
+fn reviewed(
+    summary: &mut SyncSummary,
+    kind: &'static str,
+    history: &History,
+    paths: Vec<String>,
+    versions: &impl Serialize,
+    approval: Option<&str>,
+) -> bool {
+    let token = safety::token(&(kind, history, &paths, versions));
+    if approval == Some(token.as_str()) {
+        return true;
+    }
+    summary.preview = Some(Preview {
+        kind,
+        target: history.target.label(),
+        paths,
+        token,
+    });
+    false
+}
+
 pub async fn run_sync(
-    app: &tauri::AppHandle,
+    app: Option<&tauri::AppHandle>,
     home: &Path,
     vault: &str,
     cfg: &crate::config::WebdavConfig,
     password: &str,
+    manual: bool,
+    approval: Option<String>,
 ) -> Result<SyncSummary, String> {
-    let url = cfg.url.clone().ok_or("WebDAV URL is not configured")?;
-    let username = cfg.username.clone().unwrap_or_default();
-    let remote_dir = cfg.remote_dir.clone().unwrap_or_else(|| "noty".to_string());
-    let client = WebdavClient::new(&url, &remote_dir, &username, password)?;
-
-    client.ensure_root().await?;
-    let remote = client.list_all().await?;
-    let vault_root = Path::new(vault)
+    let root = Path::new(vault)
         .canonicalize()
-        .map_err(|e| format!("vault not accessible: {e}"))?;
-    let local = scan_local(&vault_root)?;
-    let snap_path = state::snapshot_path(home, vault, &url, &remote_dir);
-    let mut snapshot = state::load(&snap_path);
-
-    let actions = plan(&local, &remote, &snapshot);
-    let (actions, skipped_deletes) =
-        strip_local_deletes_if_remote_vanished(actions, remote.is_empty(), snapshot.is_empty());
-    let total = actions.len();
-    let mut summary = SyncSummary { skipped_deletes, ..Default::default() };
-    let mut created_dirs: BTreeSet<String> = BTreeSet::new();
-
-    for (i, action) in actions.iter().enumerate() {
-        app.emit(
-            "sync://progress",
-            ProgressPayload { current: i + 1, total, path: action.path().to_string() },
-        )
-        .ok();
-        execute_one(&client, &vault_root, action, &remote, &mut snapshot, &mut created_dirs, &mut summary)
-            .await?;
-        state::save(&snap_path, &snapshot)?;
+        .map_err(|_| "vault_unavailable")?;
+    if !root.is_dir() {
+        return Err("vault_unavailable".into());
     }
+    let target = Target {
+        vault: root.to_str().ok_or("invalid_vault")?.into(),
+        url: crate::endpoint::base(cfg.url.as_deref().ok_or("invalid_endpoint")?)?,
+        username: cfg.username.as_deref().unwrap_or_default().trim().into(),
+        directory: crate::endpoint::directory(cfg.remote_dir.as_deref().unwrap_or("noty"))?,
+    };
+    let client = WebdavClient::new(&target.url, &target.directory, &target.username, password)?;
+    let path = target.path(home);
+    let mut history = History::load(&path, target)?;
+    let mut summary = SyncSummary::default();
+    if !history.initialized && !manual {
+        summary.paused = true;
+        return Ok(summary);
+    }
+    let scan_root = root.clone();
+    let local = tokio::task::spawn_blocking(move || scan_local(&scan_root))
+        .await
+        .map_err(|_| "scan_failed")??;
+    let mut created = false;
+    let mut remote = match client.list_all().await {
+        Err(e)
+            if e == "missing_root"
+                && !history.initialized
+                && !path.exists()
+                && !history.target.directory.is_empty() =>
+        {
+            client.check_base().await?;
+            if !reviewed(
+                &mut summary,
+                "create",
+                &history,
+                local.keys().cloned().collect(),
+                &local,
+                approval.as_deref(),
+            ) {
+                return Ok(summary);
+            }
+            client.ensure_root().await?;
+            created = true;
+            client.list_all().await?
+        }
+        other => other?,
+    };
+    // Reuse verified bytes only for a matching *strong* remote validator.
+    for (p, r) in &mut remote {
+        local_path(&root, p)?;
+        r.digest = match history.files.get(p) {
+            Some(s) if strong(&r.etag) && s.etag == r.etag => s.digest.clone(),
+            _ => version::digest(&client.get(p, &r.etag).await?),
+        };
+    }
+    let empty = Snapshot::new();
+    let baseline = if history.initialized {
+        &history.files
+    } else {
+        &empty
+    };
+    let actions = plan(&local, &remote, baseline);
+    let (mut actions, skipped) =
+        strip_local_deletes_if_remote_vanished(actions, remote.is_empty(), baseline.is_empty());
+    summary.skipped_deletes = skipped;
+    let local_deletes = actions
+        .iter()
+        .filter(|a| matches!(a, Action::DeleteLocal(_)))
+        .count();
+    let remote_deletes = actions
+        .iter()
+        .filter(|a| matches!(a, Action::DeleteRemote(_)))
+        .count();
+    let bulk =
+        history.deletion_hold || safety::bulk(local_deletes.max(remote_deletes), baseline.len());
+    actions.retain(|a| {
+        let skip = matches!(a, Action::DeleteRemote(_)) && local.is_empty()
+            || (!manual && bulk && matches!(a, Action::DeleteLocal(_) | Action::DeleteRemote(_)));
+        if skip {
+            summary.skipped_deletes += 1;
+        }
+        !skip
+    });
+    let init = !history.initialized;
+    let needs_review = init && !actions.is_empty()
+        || (manual
+            && bulk
+            && actions
+                .iter()
+                .any(|a| matches!(a, Action::DeleteLocal(_) | Action::DeleteRemote(_))));
+    if needs_review {
+        let kind = if init { "initialize" } else { "delete" };
+        let paths = actions
+            .iter()
+            .map(|a| match a {
+                Action::Upload(p) => format!("↑ {p}"),
+                Action::Download(p) => format!("↓ {p}"),
+                Action::Conflict(p) => format!("⇄ {p}"),
+                Action::DeleteLocal(p) => format!("− ↓ {p}"),
+                Action::DeleteRemote(p) => format!("− ↑ {p}"),
+                Action::Forget(p) => format!("· {p}"),
+            })
+            .collect();
+        if !reviewed(
+            &mut summary,
+            kind,
+            &history,
+            paths,
+            &(&local, &remote),
+            approval.as_deref(),
+        ) {
+            return Ok(summary);
+        }
+    } else if approval.is_some() && !created {
+        return Err("plan_changed".into());
+    }
+    // Verify every inferred remote deletion before mutating either side.
+    for a in &actions {
+        if let Action::DeleteLocal(p) = a {
+            if !client.missing(p).await? {
+                return Err("incomplete_listing".into());
+            }
+        }
+    }
+    // Other downloads or uploads can make an empty side non-empty or grow
+    // the denominator. Never let that silently release a deletion guard.
+    if summary.skipped_deletes > 0 || bulk {
+        history.deletion_hold = true;
+        history.save(&path)?;
+    }
+    if init {
+        history.files.clear();
+    }
+    for (p, r) in &remote {
+        if local.get(p).is_some_and(|l| l.digest == r.digest) {
+            history.files.insert(
+                p.clone(),
+                FileState {
+                    digest: r.digest.clone(),
+                    etag: r.etag.clone(),
+                },
+            );
+        }
+    }
+    let mut dirs = BTreeSet::new();
+    for (i, action) in actions.iter().enumerate() {
+        let p = action.path();
+        if let Some(app) = app {
+            let _ = app.emit(
+                "sync://progress",
+                ProgressPayload {
+                    current: i + 1,
+                    total: actions.len(),
+                    path: p.into(),
+                },
+            );
+        }
+        let ctx = Step {
+            root: &root,
+            client: &client,
+            p,
+            local: local.get(p),
+            remote: remote.get(p),
+            snapshot: &path,
+        };
+        match ctx
+            .execute(action, &mut history, &mut dirs, &mut summary)
+            .await
+        {
+            Ok(Some(state)) => {
+                history.files.insert(p.into(), state);
+            }
+            Ok(None) => {
+                history.files.remove(p);
+            }
+            Err(e) if matches!(e.as_str(), "weak_etag" | "note_conflict" | "remote_changed") => {
+                summary.skipped.push(p.into());
+                continue;
+            }
+            Err(e) => return Err(e),
+        }
+        history.save(&path)?;
+    }
+    if summary.skipped.is_empty() {
+        history.initialized = true;
+        if manual && summary.skipped_deletes == 0 {
+            history.deletion_hold = false;
+        }
+    }
+    history.save(&path)?;
     Ok(summary)
 }
 
-async fn execute_one(
-    client: &WebdavClient,
-    vault_root: &Path,
-    action: &Action,
-    remote: &BTreeMap<String, RemoteFile>,
-    snapshot: &mut Snapshot,
-    created_dirs: &mut BTreeSet<String>,
-    summary: &mut SyncSummary,
-) -> Result<(), String> {
-    match action {
-        Action::Upload(path) => {
-            upload(client, vault_root, path, snapshot, created_dirs).await?;
-            summary.uploaded += 1;
+struct Step<'a> {
+    root: &'a Path,
+    client: &'a WebdavClient,
+    p: &'a str,
+    local: Option<&'a LocalFile>,
+    remote: Option<&'a RemoteFile>,
+    snapshot: &'a Path,
+}
+impl Step<'_> {
+    fn check(&self) -> Result<std::path::PathBuf, String> {
+        let path = local_path(self.root, self.p)?;
+        version::check(&path, self.local.map(|l| l.digest.as_str()))?;
+        Ok(path)
+    }
+    async fn fetch(&self, r: &RemoteFile) -> Result<Vec<u8>, String> {
+        let bytes = self.client.get(self.p, &r.etag).await?;
+        if version::digest(&bytes) != r.digest {
+            return Err("remote_changed".into());
         }
-        Action::Download(path) => {
-            download(client, vault_root, path, remote, snapshot).await?;
-            summary.downloaded.push(path.clone());
-        }
-        Action::Conflict(path) => {
-            let bytes = client.get(path).await?;
-            let copy = write_conflict_copy(vault_root, path, &bytes)?;
-            upload(client, vault_root, path, snapshot, created_dirs).await?;
-            summary.downloaded.push(copy.clone());
-            summary.conflicts.push(copy);
-            summary.uploaded += 1;
-        }
-        Action::DeleteRemote(path) => {
-            client.delete(path).await?;
-            snapshot.remove(path);
-            summary.deleted_remote += 1;
-        }
-        Action::DeleteLocal(path) => {
-            match std::fs::remove_file(vault_root.join(path)) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.to_string()),
+        Ok(bytes)
+    }
+    async fn execute(
+        &self,
+        a: &Action,
+        h: &mut History,
+        dirs: &mut BTreeSet<String>,
+        summary: &mut SyncSummary,
+    ) -> Result<Option<FileState>, String> {
+        let p = self.p;
+        match a {
+            Action::Upload(_) | Action::Conflict(_) => {
+                let l = self.local.ok_or("note_conflict")?;
+                let mut pending = None;
+                if matches!(a, Action::Conflict(_)) {
+                    let r = self.remote.ok_or("remote_changed")?;
+                    let bytes = self.fetch(r).await?;
+                    let key = safety::token(&(p, &l.digest, &r.digest));
+                    let _guard = storage::writer()?;
+                    self.check()?;
+                    let copy = if let Some(copy) = h.pending.get(&key) {
+                        version::check(&local_path(self.root, copy)?, Some(&r.digest))?;
+                        copy.clone()
+                    } else {
+                        let copy = write_conflict_copy(self.root, p, &bytes)?;
+                        version::check(&local_path(self.root, &copy)?, Some(&r.digest))?;
+                        h.pending.insert(key.clone(), copy.clone());
+                        h.save(self.snapshot)?;
+                        copy
+                    };
+                    pending = Some(key);
+                    summary.downloaded.push(copy.clone());
+                    summary.conflicts.push(copy);
+                }
+                let previous = self.remote.map(|r| r.etag.as_str());
+                if previous.is_some_and(|tag| !strong(tag)) {
+                    return Err("weak_etag".into());
+                }
+                for dir in parent_dirs(p) {
+                    if dirs.insert(dir.clone()) {
+                        self.client.mkcol(&dir).await?;
+                    }
+                }
+                let bytes =
+                    std::fs::read(local_path(self.root, p)?).map_err(|_| "note_conflict")?;
+                if version::digest(&bytes) != l.digest {
+                    return Err("note_conflict".into());
+                }
+                let etag = self.client.put(p, bytes, previous).await?;
+                if let Some(key) = pending {
+                    h.pending.remove(&key);
+                }
+                summary.uploaded += 1;
+                Ok(Some(FileState {
+                    etag,
+                    digest: l.digest.clone(),
+                }))
             }
-            snapshot.remove(path);
-            summary.deleted_local.push(path.clone());
-        }
-        Action::Forget(path) => {
-            snapshot.remove(path);
+            Action::Download(_) => {
+                let r = self.remote.ok_or("remote_changed")?;
+                let bytes = self.fetch(r).await?;
+                let _guard = storage::writer()?;
+                let path = self.check()?;
+                std::fs::create_dir_all(path.parent().ok_or("invalid path")?)
+                    .map_err(|e| e.to_string())?;
+                storage::commit(&path, &bytes, self.local.map(|l| l.digest.as_str()))?;
+                summary.downloaded.push(p.into());
+                Ok(Some(FileState {
+                    etag: r.etag.clone(),
+                    digest: r.digest.clone(),
+                }))
+            }
+            Action::DeleteRemote(_) => {
+                self.check()?;
+                self.client
+                    .delete(p, &self.remote.ok_or("remote_changed")?.etag)
+                    .await?;
+                summary.deleted_remote += 1;
+                Ok(None)
+            }
+            Action::DeleteLocal(_) => {
+                if !self.client.missing(p).await? {
+                    return Err("remote_changed".into());
+                }
+                let _guard = storage::writer()?;
+                trash_file(self.root, &self.check()?)?;
+                summary.deleted_local.push(p.into());
+                Ok(None)
+            }
+            Action::Forget(_) => Ok(None),
         }
     }
-    Ok(())
-}
-
-async fn upload(
-    client: &WebdavClient,
-    vault_root: &Path,
-    rel: &str,
-    snapshot: &mut Snapshot,
-    created_dirs: &mut BTreeSet<String>,
-) -> Result<(), String> {
-    for dir in parent_dirs(rel) {
-        if created_dirs.insert(dir.clone()) {
-            client.mkcol(&dir).await?;
-        }
-    }
-    let abs = vault_root.join(rel);
-    // stat BEFORE reading: if an editor save lands mid-upload, the recorded
-    // mtime is older than the file's, so the next sync re-uploads the edit
-    // instead of the snapshot silently claiming it was already synced
-    let meta = std::fs::metadata(&abs).map_err(|e| e.to_string())?;
-    let bytes = std::fs::read(&abs).map_err(|e| e.to_string())?;
-    let etag = match client.put(rel, bytes).await? {
-        Some(etag) => etag,
-        None => client.file_etag(rel).await?,
-    };
-    snapshot.insert(
-        rel.to_string(),
-        FileState { etag, local_mtime: mtime_secs(&meta), size: meta.len() },
-    );
-    Ok(())
-}
-
-async fn download(
-    client: &WebdavClient,
-    vault_root: &Path,
-    rel: &str,
-    remote: &BTreeMap<String, RemoteFile>,
-    snapshot: &mut Snapshot,
-) -> Result<(), String> {
-    let bytes = client.get(rel).await?;
-    let abs = vault_root.join(rel);
-    if let Some(parent) = abs.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let tmp = abs.with_extension("noty-sync.tmp");
-    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &abs).map_err(|e| e.to_string())?;
-    let meta = std::fs::metadata(&abs).map_err(|e| e.to_string())?;
-    let etag = remote.get(rel).map(|r| r.etag.clone()).unwrap_or_default();
-    snapshot.insert(
-        rel.to_string(),
-        FileState { etag, local_mtime: mtime_secs(&meta), size: meta.len() },
-    );
-    Ok(())
 }
 
 #[cfg(test)]
@@ -392,13 +625,28 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn lf(mtime: i64, size: u64) -> LocalFile {
-        LocalFile { mtime, size }
+        LocalFile {
+            mtime: mtime as u128,
+            size,
+            digest: format!("{mtime}:{size}"),
+        }
     }
     fn rf(etag: &str) -> RemoteFile {
-        RemoteFile { etag: etag.into(), size: 0 }
+        RemoteFile {
+            etag: etag.into(),
+            size: 0,
+            digest: if etag == "e1" {
+                "10:1".into()
+            } else {
+                "remote".into()
+            },
+        }
     }
     fn st(etag: &str, mtime: i64, size: u64) -> crate::sync::state::FileState {
-        crate::sync::state::FileState { etag: etag.into(), local_mtime: mtime, size }
+        crate::sync::state::FileState {
+            etag: etag.into(),
+            digest: format!("{mtime}:{size}"),
+        }
     }
 
     /// Build maps from a single optional entry each, keyed "a.md".
@@ -416,18 +664,24 @@ mod tests {
 
     #[test]
     fn local_new_uploads() {
-        assert_eq!(run(Some(lf(10, 1)), None, None), vec![Action::Upload("a.md".into())]);
+        assert_eq!(
+            run(Some(lf(10, 1)), None, None),
+            vec![Action::Upload("a.md".into())]
+        );
     }
 
     #[test]
     fn remote_new_downloads() {
-        assert_eq!(run(None, Some(rf("e1")), None), vec![Action::Download("a.md".into())]);
+        assert_eq!(
+            run(None, Some(rf("e1")), None),
+            vec![Action::Download("a.md".into())]
+        );
     }
 
     #[test]
     fn both_new_conflicts() {
         assert_eq!(
-            run(Some(lf(10, 1)), Some(rf("e1")), None),
+            run(Some(lf(10, 1)), Some(rf("e2")), None),
             vec![Action::Conflict("a.md".into())]
         );
     }
@@ -490,12 +744,18 @@ mod tests {
 
     #[test]
     fn both_deleted_forgets_snapshot_entry() {
-        assert_eq!(run(None, None, Some(st("e1", 10, 1))), vec![Action::Forget("a.md".into())]);
+        assert_eq!(
+            run(None, None, Some(st("e1", 10, 1))),
+            vec![Action::Forget("a.md".into())]
+        );
     }
 
     #[test]
     fn unchanged_does_nothing() {
-        assert_eq!(run(Some(lf(10, 1)), Some(rf("e1")), Some(st("e1", 10, 1))), vec![]);
+        assert_eq!(
+            run(Some(lf(10, 1)), Some(rf("e1")), Some(st("e1", 10, 1))),
+            vec![]
+        );
     }
 
     #[test]
@@ -520,7 +780,10 @@ mod tests {
 
     #[test]
     fn delete_guard_inactive_when_remote_has_files_or_on_first_sync() {
-        let actions = vec![Action::DeleteLocal("a.md".into()), Action::Upload("b.md".into())];
+        let actions = vec![
+            Action::DeleteLocal("a.md".into()),
+            Action::Upload("b.md".into()),
+        ];
         // remote has files → deletes are legitimate
         let (kept, skipped) = strip_local_deletes_if_remote_vanished(actions.clone(), false, false);
         assert_eq!(kept, actions);
@@ -553,7 +816,10 @@ mod tests {
     #[test]
     fn parent_dirs_lists_every_ancestor() {
         assert_eq!(parent_dirs("a.md"), Vec::<String>::new());
-        assert_eq!(parent_dirs("x/y/z.md"), vec!["x".to_string(), "x/y".to_string()]);
+        assert_eq!(
+            parent_dirs("x/y/z.md"),
+            vec!["x".to_string(), "x/y".to_string()]
+        );
     }
 
     #[test]
@@ -568,5 +834,38 @@ mod tests {
         // second copy in the same minute must not overwrite the first
         let second = write_conflict_copy(root, "sub/note.md", b"remote2").unwrap();
         assert_ne!(first, second);
+    }
+}
+#[cfg(test)]
+mod safety_tests {
+    use super::*;
+    #[test]
+    fn thresholds_and_approval_scope() {
+        use super::super::safety::*;
+        assert!(!bulk(9, 100));
+        assert!(bulk(10, 100));
+        assert!(bulk(2, 8));
+        assert!(!bulk(1, 4));
+        let id = |s: &str| token(&("/v", s, "a.md"));
+        assert_ne!(id("old"), id("new"));
+    }
+    #[test]
+    fn same_time_same_size_is_not_the_same_revision() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("a.md");
+        std::fs::write(&path, "old").unwrap();
+        let before = scan_local(d.path()).unwrap();
+        let time = path.metadata().unwrap().modified().unwrap();
+        std::fs::write(&path, "new").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        assert_ne!(
+            before["a.md"].digest,
+            scan_local(d.path()).unwrap()["a.md"].digest
+        );
     }
 }

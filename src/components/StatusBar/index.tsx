@@ -1,5 +1,5 @@
 import dayjs from "dayjs";
-import { open } from "@tauri-apps/plugin-dialog";
+import { switchVault } from "@/store/switchVault";
 import { CloudIcon, CloudOffIcon, FolderIcon, RefreshCwIcon } from "lucide-react";
 import { useSettingsStore } from "@/store/SettingsStore";
 import { useEditorStore } from "@/store/EditorStore";
@@ -8,6 +8,9 @@ import { countWords } from "@/lib/words";
 import { useUiStore } from "@/store/UiStore";
 
 const SyncIndicator = () => {
+  const t = useSettingsStore((s) => s.t);
+  const paused = useSyncStore((s) => s.paused);
+  const skipped = useSyncStore((s) => s.skipped);
   const status = useSyncStore((s) => s.status);
   const progress = useSyncStore((s) => s.progress);
   const lastSyncAt = useSyncStore((s) => s.lastSyncAt);
@@ -21,22 +24,24 @@ const SyncIndicator = () => {
 
   const title =
     status === "error"
-      ? `Sync failed: ${lastError}`
+      ? `${t.syncFailedLabel}: ${lastError === "missing_root" ? t.missingRoot : lastError === "incomplete_listing" ? t.incompleteListing : lastError?.startsWith("credential_") ? t.needCredential : lastError}`
       : status === "syncing" && progress
         ? `Syncing ${progress.current}/${progress.total}`
-        : lastSkippedDeletes > 0
-          ? `Synced, but skipped ${lastSkippedDeletes} local deletion${lastSkippedDeletes === 1 ? "" : "s"} — the server returned an empty file list`
-          : lastConflicts.length > 0
-          ? `Synced with ${lastConflicts.length} conflict cop${lastConflicts.length === 1 ? "y" : "ies"}:\n${lastConflicts.join("\n")}`
-          : lastSyncAt
-            ? `Last synced ${dayjs(lastSyncAt).format("HH:mm")}\nClick to sync`
-            : "Click to sync";
+        : paused
+          ? t.manualRequired
+          : lastSkippedDeletes > 0 || skipped.length
+            ? `${t.syncSkipped} (${lastSkippedDeletes + skipped.length})\n${skipped.join("\n")}`
+            : lastConflicts.length > 0
+              ? `Synced with ${lastConflicts.length} conflict cop${lastConflicts.length === 1 ? "y" : "ies"}:\n${lastConflicts.join("\n")}`
+              : lastSyncAt
+                ? `Last synced ${dayjs(lastSyncAt).format("HH:mm")}\nClick to sync`
+                : "Click to sync";
 
   return (
     <button
       className="flex items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-accent hover:text-accent-foreground"
       title={title}
-      onClick={syncNow}
+      onClick={() => void syncNow()}
       disabled={status === "syncing"}
     >
       {status === "syncing" ? (
@@ -47,7 +52,9 @@ const SyncIndicator = () => {
         <CloudIcon
           size={12}
           className={
-            lastConflicts.length > 0 || lastSkippedDeletes > 0 ? "text-amber-500" : ""
+            paused || skipped.length || lastConflicts.length > 0 || lastSkippedDeletes > 0
+              ? "text-amber-500"
+              : ""
           }
         />
       )}
@@ -56,14 +63,17 @@ const SyncIndicator = () => {
           {progress.current}/{progress.total}
         </span>
       )}
-      {status === "error" && <span className="text-red-500">sync failed</span>}
+      {status === "error" && <span className="text-red-500">{t.syncFailedLabel}</span>}
+      {status === "idle" && paused && <span>{t.manualRequired}</span>}
+      {status === "success" && (lastSkippedDeletes > 0 || skipped.length > 0) && (
+        <span>⚠ {lastSkippedDeletes + skipped.length}</span>
+      )}
     </button>
   );
 };
 
 const StatusBar = () => {
   const vaultPath = useSettingsStore((s) => s.vaultPath);
-  const setVaultPath = useSettingsStore((s) => s.setVaultPath);
   const t = useSettingsStore((s) => s.t);
   const activePath = useEditorStore((s) => s.activePath);
   const liveBody = useEditorStore((s) => s.liveBody);
@@ -73,23 +83,10 @@ const StatusBar = () => {
   if (!vaultPath) return null;
   const vaultName = vaultPath.split("/").pop() ?? vaultPath;
 
-  const switchVault = async () => {
-    const selected = await open({ directory: true, multiple: false });
-    if (typeof selected === "string" && selected !== vaultPath) {
-      const { pendingFlush, closeAll } = useEditorStore.getState();
-      if (pendingFlush) await pendingFlush();
-      await closeAll();
-      useVaultStore.setState({ expandedDirs: new Set(), tree: [] });
-      await setVaultPath(selected);
-    }
-  };
-
   return (
     <footer className="relative flex h-6 w-full shrink-0 items-center justify-between border-t border-border bg-background px-3 text-xs text-muted-foreground select-none">
       {toast && (
-        <span className="absolute left-1/2 -translate-x-1/2 truncate text-destructive">
-          {toast}
-        </span>
+        <span className="absolute left-1/2 -translate-x-1/2 truncate text-destructive">{toast}</span>
       )}
       <div className="flex items-center gap-1">
         <button

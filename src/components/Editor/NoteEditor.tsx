@@ -2,20 +2,12 @@ import { useEffect, useRef } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import { EditorState } from "@tiptap/pm/state";
-import StarterKit from "@tiptap/starter-kit";
-import { Markdown } from "@tiptap/markdown";
 import { Placeholder } from "@tiptap/extensions";
-import { TaskItem, TaskList } from "@tiptap/extension-list";
-import { TableKit } from "@tiptap/extension-table";
-import Image from "@tiptap/extension-image";
-import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
-import { common, createLowlight } from "lowlight";
+import { markdownExtensions } from "./markdownExtensions";
 import { useEditorStore } from "@/store/EditorStore";
 import { useSettingsStore } from "@/store/SettingsStore";
 import { cn } from "@/lib/utils";
 import { SlashCommand } from "./SlashCommand";
-
-const lowlight = createLowlight(common);
 
 type Props = {
   /** Markdown body loaded from disk. */
@@ -42,15 +34,7 @@ const NoteEditor = ({ body, loadCounter, wide, onChangeMarkdown }: Props) => {
 
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({
-        codeBlock: false, // replaced by CodeBlockLowlight
-      }),
-      CodeBlockLowlight.configure({ lowlight }),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      TableKit.configure({ table: { resizable: false } }),
-      Image,
-      Markdown,
+      ...markdownExtensions(),
       Placeholder.configure({ placeholder: "Type / for commands…" }),
       SlashCommand,
     ],

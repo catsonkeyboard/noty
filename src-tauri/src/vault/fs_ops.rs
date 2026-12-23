@@ -19,6 +19,7 @@ pub struct TreeNode {
 pub struct NoteFile {
     pub frontmatter: Frontmatter,
     pub body: String,
+    pub version: String,
 }
 
 #[tauri::command]
@@ -46,7 +47,7 @@ fn build_tree(dir: &Path) -> Result<Vec<TreeNode>, String> {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        if path.is_symlink() || name.starts_with('.') {
             continue;
         }
         if path.is_dir() {
@@ -73,13 +74,26 @@ fn build_tree(dir: &Path) -> Result<Vec<TreeNode>, String> {
     Ok(nodes)
 }
 
+// The root is a valid create/move destination, never a note or operation source.
+fn entry_path(vault: &str, path: &str) -> Result<PathBuf, String> {
+    let resolved = resolve_in_vault(vault, path)?;
+    if resolved == Path::new(vault).canonicalize().map_err(|e| e.to_string())? {
+        return Err("invalid entry".into());
+    }
+    Ok(resolved)
+}
+
 #[tauri::command]
 pub fn read_note(vault: String, path: String) -> Result<NoteFile, String> {
-    let path = resolve_in_vault(&vault, &path)?;
+    let path = entry_path(&vault, &path)?;
     let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let (fm, body) = frontmatter::parse(&content);
     let frontmatter = fm.unwrap_or_else(Frontmatter::new_now);
-    Ok(NoteFile { frontmatter, body })
+    Ok(NoteFile {
+        frontmatter,
+        body,
+        version: super::version::digest(content.as_bytes()),
+    })
 }
 
 #[tauri::command]
@@ -88,21 +102,64 @@ pub fn write_note(
     path: String,
     mut frontmatter: Frontmatter,
     body: String,
-) -> Result<Frontmatter, String> {
-    let path = resolve_in_vault(&vault, &path)?;
+    expected_version: String,
+) -> Result<NoteFile, String> {
+    let _lock = crate::storage::writer()?;
+    let path = entry_path(&vault, &path)?;
     frontmatter.updated = chrono::Utc::now().to_rfc3339();
     if frontmatter.id.is_empty() {
         frontmatter.id = uuid::Uuid::new_v4().to_string();
     }
     let content = frontmatter::serialize(&frontmatter, &body);
-    atomic_write(&path, &content)?;
-    Ok(frontmatter)
+    if !path.is_file() {
+        return Err("note_conflict".into());
+    }
+    crate::storage::commit(&path, content.as_bytes(), Some(&expected_version))?;
+    Ok(NoteFile {
+        frontmatter,
+        body,
+        version: super::version::digest(content.as_bytes()),
+    })
 }
 
-fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
-    let tmp = path.with_extension("md.tmp");
-    fs::write(&tmp, content).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, path).map_err(|e| e.to_string())
+#[derive(Serialize)]
+pub struct DraftCopy {
+    path: String,
+    note: NoteFile,
+}
+#[tauri::command]
+pub fn save_draft_copy(
+    vault: String,
+    path: String,
+    frontmatter: Frontmatter,
+    body: String,
+) -> Result<DraftCopy, String> {
+    let _lock = crate::storage::writer()?;
+    let original = entry_path(&vault, &path)?;
+    let root = Path::new(&vault)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let dir = original.parent().filter(|p| p.is_dir()).unwrap_or(&root);
+    let stem = original
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("note");
+    let target = dedupe_path(dir, &format!("{stem} (draft)"), Some("md"));
+    let target = entry_path(&vault, target.to_str().ok_or("invalid path")?)?;
+    let frontmatter = Frontmatter {
+        tags: frontmatter.tags,
+        ..Frontmatter::new_now()
+    };
+    let content = frontmatter::serialize(&frontmatter, &body);
+    crate::storage::commit(&target, content.as_bytes(), None)?;
+    Ok(DraftCopy {
+        path: target.to_string_lossy().into(),
+        note: NoteFile {
+            frontmatter,
+            body,
+            version: super::version::digest(content.as_bytes()),
+        },
+    })
 }
 
 /// Replace characters that are illegal in file names on macOS/Windows/Linux.
@@ -140,6 +197,7 @@ fn dedupe_path(dir: &Path, stem: &str, extension: Option<&str>) -> PathBuf {
 
 #[tauri::command]
 pub fn create_note(vault: String, dir: String, title: String) -> Result<String, String> {
+    let _lock = crate::storage::writer()?;
     let dir = resolve_in_vault(&vault, &dir)?;
     if !dir.is_dir() {
         return Err("target directory does not exist".to_string());
@@ -148,12 +206,13 @@ pub fn create_note(vault: String, dir: String, title: String) -> Result<String, 
     let path = dedupe_path(&dir, &stem, Some("md"));
     let fm = Frontmatter::new_now();
     let content = frontmatter::serialize(&fm, "");
-    fs::write(&path, content).map_err(|e| e.to_string())?;
+    crate::storage::commit(&path, content.as_bytes(), None)?;
     Ok(path.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
 pub fn create_folder(vault: String, dir: String, name: String) -> Result<String, String> {
+    let _lock = crate::storage::writer()?;
     let dir = resolve_in_vault(&vault, &dir)?;
     if !dir.is_dir() {
         return Err("target directory does not exist".to_string());
@@ -165,7 +224,8 @@ pub fn create_folder(vault: String, dir: String, name: String) -> Result<String,
 
 #[tauri::command]
 pub fn rename_entry(vault: String, path: String, new_name: String) -> Result<String, String> {
-    let path = resolve_in_vault(&vault, &path)?;
+    let _lock = crate::storage::writer()?;
+    let path = entry_path(&vault, &path)?;
     if !path.exists() {
         return Err("entry does not exist".to_string());
     }
@@ -194,14 +254,15 @@ pub fn rename_entry(vault: String, path: String, new_name: String) -> Result<Str
 /// Entries already inside `.trash` (or `.trash` itself) are removed for real.
 #[tauri::command]
 pub fn delete_entry(vault: String, path: String) -> Result<(), String> {
-    let path = resolve_in_vault(&vault, &path)?;
+    let _lock = crate::storage::writer()?;
+    let path = entry_path(&vault, &path)?;
     if !path.exists() {
         return Err("entry does not exist".to_string());
     }
     let vault_root = Path::new(&vault)
         .canonicalize()
         .map_err(|e| format!("vault not accessible: {e}"))?;
-    let trash = vault_root.join(".trash");
+    let trash = super::checked_path(&vault_root, Path::new(".trash"))?;
 
     if path.starts_with(&trash) {
         return if path.is_dir() {
@@ -211,6 +272,15 @@ pub fn delete_entry(vault: String, path: String) -> Result<(), String> {
         };
     }
 
+    trash_file(&vault_root, &path)
+}
+
+/// Caller holds writer(); sync never enters the permanent deletion branch.
+pub fn trash_file(root: &Path, path: &Path) -> Result<(), String> {
+    let trash = super::checked_path(root, Path::new(".trash"))?;
+    if path == root || !path.starts_with(root) || path.starts_with(&trash) {
+        return Err("invalid trash source".into());
+    }
     fs::create_dir_all(&trash).map_err(|e| e.to_string())?;
     let name = path
         .file_name()
@@ -220,16 +290,17 @@ pub fn delete_entry(vault: String, path: String) -> Result<(), String> {
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let mut target = trash.join(format!("{stamp} {name}"));
     let mut i = 1;
-    while target.exists() {
+    while target.exists() || target.is_symlink() {
         target = trash.join(format!("{stamp} {name} ({i})"));
         i += 1;
     }
-    fs::rename(&path, &target).map_err(|e| e.to_string())
+    fs::rename(path, &target).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn move_entry(vault: String, from: String, to_dir: String) -> Result<String, String> {
-    let from = resolve_in_vault(&vault, &from)?;
+    let _lock = crate::storage::writer()?;
+    let from = entry_path(&vault, &from)?;
     let to_dir = resolve_in_vault(&vault, &to_dir)?;
     if !to_dir.is_dir() {
         return Err("target directory does not exist".to_string());
@@ -294,7 +365,7 @@ mod tests {
         // the trashed file keeps its content
         let trashed: Vec<_> = fs::read_dir(&trash).unwrap().flatten().collect();
         assert!(trashed[0].path().is_file());
-        let content = fs::read_to_string(&trashed[0].path()).unwrap();
+        let content = fs::read_to_string(trashed[0].path()).unwrap();
         assert_eq!(content, "hi");
         // listing skips the hidden .trash dir entirely
         let tree = list_vault(vault.to_string_lossy().into_owned()).unwrap();
@@ -330,4 +401,80 @@ mod tests {
         )
         .is_err());
     }
+}
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+    #[test]
+    fn same_size_same_mtime_and_deleted_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = dir.path().to_string_lossy().to_string();
+        let path = dir.path().join("a.md");
+        fs::write(&path, b"old").unwrap();
+        let time = path.metadata().unwrap().modified().unwrap();
+        let note = read_note(v.clone(), "a.md".into()).unwrap();
+        fs::write(&path, b"new").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        let save = || {
+            write_note(
+                v.clone(),
+                "a.md".into(),
+                note.frontmatter.clone(),
+                "draft".into(),
+                note.version.clone(),
+            )
+        };
+        assert_eq!(save().unwrap_err(), "note_conflict");
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        fs::remove_file(&path).unwrap();
+        assert_eq!(save().unwrap_err(), "note_conflict");
+        assert!(!path.exists());
+        let copy = || {
+            save_draft_copy(
+                v.clone(),
+                "gone/a.md".into(),
+                note.frontmatter.clone(),
+                "draft".into(),
+            )
+            .unwrap()
+        };
+        let a = copy();
+        let b = copy();
+        assert_ne!(a.path, b.path);
+        assert_ne!(a.note.frontmatter.id, b.note.frontmatter.id);
+        assert_eq!(read_note(v, a.path).unwrap().body, "draft");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_trash_is_not_a_recovery_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join(".trash")).unwrap();
+        fs::write(dir.path().join("note.md"), "private").unwrap();
+        assert!(delete_entry(dir.path().to_string_lossy().into(), "note.md".into()).is_err());
+        assert!(dir.path().join("note.md").exists());
+    }
+}
+#[cfg(test)]
+#[test]
+fn file_targets_reject_root() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("vault");
+    fs::create_dir(&root).unwrap();
+    let v = root.to_str().unwrap().to_owned();
+    assert!(save_draft_copy(
+        v.clone(),
+        v.clone(),
+        Frontmatter::new_now(),
+        "private".into()
+    )
+    .is_err());
+    assert!(rename_entry(v, String::new(), "renamed".into()).is_err());
+    assert!(root.exists());
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
 }

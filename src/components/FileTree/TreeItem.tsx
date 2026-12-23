@@ -37,8 +37,6 @@ const TreeItem = ({ node, depth }: Props) => {
     useVaultStore();
   const activePath = useEditorStore((s) => s.activePath);
   const openNote = useEditorStore((s) => s.openNote);
-  const handleRename = useEditorStore((s) => s.handleRename);
-  const handleDelete = useEditorStore((s) => s.handleDelete);
   const t = useSettingsStore((s) => s.t);
 
   const [editing, setEditing] = useState(false);
@@ -66,8 +64,7 @@ const TreeItem = ({ node, depth }: Props) => {
     const value = inputRef.current?.value.trim();
     setEditing(false);
     if (!value || value === displayName) return;
-    const newPath = await rename(node.path, value);
-    if (newPath) handleRename(node.path, newPath);
+    await rename(node.path, value);
   };
 
   const onClick = (e: React.MouseEvent) => {
@@ -88,8 +85,7 @@ const TreeItem = ({ node, depth }: Props) => {
     setDragOver(false);
     const from = e.dataTransfer.getData("noty/path");
     if (!from || from === node.path) return;
-    const newPath = await move(from, node.path);
-    if (newPath) handleRename(from, newPath);
+    await move(from, node.path);
   };
 
   return (
@@ -199,7 +195,6 @@ const TreeItem = ({ node, depth }: Props) => {
                 variant="destructive"
                 onClick={async () => {
                   await remove(node.path);
-                  handleDelete(node.path);
                 }}
               >
                 {t.delete}

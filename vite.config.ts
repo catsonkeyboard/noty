@@ -1,25 +1,28 @@
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
+import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
-import path from "path"
-// https://vitejs.dev/config/
-export default defineConfig(async () => ({
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
+    alias: { "@": path.resolve(import.meta.dirname, "./src") },
+  },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "react", test: /node_modules\/(react|react-dom|scheduler)\// },
+            { name: "prosemirror", test: /node_modules\/prosemirror-/ },
+            { name: "highlight", test: /node_modules\/(lowlight|highlight\.js)\// },
+          ],
+        },
+      },
     },
   },
-  // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
-  //
-  // 1. prevent vite from obscuring rust errors
+  // Match Tauri's devUrl and keep Rust diagnostics visible.
   clearScreen: false,
-  // 2. tauri expects a fixed port, fail if that port is not available
-  server: {
-    port: 1420,
-    strictPort: true,
-  },
-  // 3. to make use of `TAURI_DEBUG` and other env variables
-  // https://tauri.app/v1/api/config#buildconfig.beforedevcommand
+  server: { port: 1420, strictPort: true },
   envPrefix: ["VITE_", "TAURI_"],
-}));
+});

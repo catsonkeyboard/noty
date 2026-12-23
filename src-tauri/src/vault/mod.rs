@@ -1,53 +1,41 @@
 pub mod frontmatter;
 pub mod fs_ops;
 pub mod search;
+pub mod version;
 
 use std::path::{Path, PathBuf};
 
-/// Resolve `path` and ensure it stays inside the vault root.
-/// The path itself may not exist yet (e.g. a note about to be created),
-/// so the check canonicalizes the closest existing ancestor.
+/// Accept canonical tree paths and paths relative to the selected vault, but
+/// never traverse a symlink, even if the destination does not exist yet.
 pub fn resolve_in_vault(vault: &str, path: &str) -> Result<PathBuf, String> {
-    let vault_root = Path::new(vault)
-        .canonicalize()
-        .map_err(|e| format!("vault not accessible: {e}"))?;
-
-    let candidate = Path::new(path);
-    let absolute = if candidate.is_absolute() {
-        candidate.to_path_buf()
+    let root = Path::new(vault).canonicalize().map_err(|e| e.to_string())?;
+    let path = Path::new(path);
+    let rel = if path.is_absolute() {
+        path.strip_prefix(&root)
+            .or_else(|_| path.strip_prefix(vault))
+            .map_err(|_| "outside vault")?
     } else {
-        vault_root.join(candidate)
+        path
     };
+    checked_path(&root, rel)
+}
 
-    // Canonicalize the deepest existing ancestor, then re-append the rest.
-    let mut existing = absolute.clone();
-    let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    while !existing.exists() {
-        match existing.file_name() {
-            Some(name) => {
-                tail.push(name.to_os_string());
-                existing = existing
-                    .parent()
-                    .ok_or_else(|| "invalid path".to_string())?
-                    .to_path_buf();
+pub fn checked_path(root: &Path, rel: &Path) -> Result<PathBuf, String> {
+    let mut result = root.to_owned();
+    for part in rel.components() {
+        let std::path::Component::Normal(name) = part else {
+            return Err("invalid vault path".into());
+        };
+        result.push(name);
+        match result.symlink_metadata() {
+            Ok(m) if m.is_symlink() || !(m.is_dir() || m.is_file()) => {
+                return Err("unsafe vault path".into())
             }
-            None => return Err("invalid path".to_string()),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
         }
     }
-    let mut resolved = existing
-        .canonicalize()
-        .map_err(|e| format!("cannot resolve path: {e}"))?;
-    for part in tail.iter().rev() {
-        if part == ".." || part == "." {
-            return Err("path traversal is not allowed".to_string());
-        }
-        resolved.push(part);
-    }
-
-    if !resolved.starts_with(&vault_root) {
-        return Err("path escapes the vault".to_string());
-    }
-    Ok(resolved)
+    Ok(result)
 }
 
 #[cfg(test)]

@@ -1,3 +1,7 @@
+use crate::{
+    endpoint,
+    secrets::binding::{self, Kind},
+};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -13,6 +17,7 @@ pub struct ChatMessage {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmRequest {
+    #[serde(skip)]
     pub base_url: String,
     pub model: String,
     pub messages: Vec<ChatMessage>,
@@ -47,17 +52,28 @@ fn delta_from_sse_data(data: &str) -> Option<String> {
 
 #[tauri::command]
 pub async fn llm_stream(
-    request: LlmRequest,
+    app: tauri::AppHandle,
+    mut request: LlmRequest,
     on_event: Channel<LlmEvent>,
     state: State<'_, LlmState>,
 ) -> Result<(), String> {
-    let api_key = crate::secrets::get_api_key()?
-        .ok_or_else(|| "no API key configured".to_string())?;
+    let cfg = crate::config::load_config(app)?;
+    let api_key = binding::runtime(&cfg, Kind::Ai)?;
+    request.base_url = endpoint::base(
+        cfg.llm
+            .base_url
+            .as_deref()
+            .unwrap_or("https://api.openai.com/v1"),
+    )?;
+    request.model = cfg.llm.model.ok_or("model_required")?;
 
     // cancel any stream still running and register our own token
     let token = CancellationToken::new();
     {
-        let mut guard = state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = state
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(old) = guard.take() {
             old.cancel();
         }
@@ -86,19 +102,19 @@ async fn run_stream(
         "stream": true,
     });
 
-    let client = reqwest::Client::new();
+    let client = endpoint::client().build().map_err(|_| "network_error")?;
     let response = client
         .post(chat_completions_url(&request.base_url))
         .bearer_auth(api_key)
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("request failed: {e}"))?;
+        .map_err(|_| "network_error")?;
 
     if !response.status().is_success() {
         let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        let msg = format!("API error {status}: {}", text.chars().take(300).collect::<String>());
+        // Providers may echo submitted API keys in authentication errors.
+        let msg = format!("API error {status}");
         emit(LlmEvent::Error(msg.clone()));
         return Err(msg);
     }
@@ -115,9 +131,9 @@ async fn run_stream(
             chunk = stream.next() => {
                 match chunk {
                     None => break,
-                    Some(Err(e)) => {
-                        emit(LlmEvent::Error(format!("stream error: {e}")));
-                        return Err(e.to_string());
+                    Some(Err(_)) => {
+                        emit(LlmEvent::Error("stream_error".into()));
+                        return Err("stream_error".into());
                     }
                     Some(Ok(bytes)) => {
                         byte_buf.extend_from_slice(&bytes);
@@ -153,26 +169,36 @@ async fn run_stream(
 
 #[tauri::command]
 pub fn llm_cancel(state: State<'_, LlmState>) {
-    if let Some(token) = state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
+    if let Some(token) = state
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take()
+    {
         token.cancel();
     }
 }
 
 #[tauri::command]
-pub async fn list_models(base_url: String) -> Result<Vec<String>, String> {
-    let api_key = crate::secrets::get_api_key()?.unwrap_or_default();
+pub async fn list_models(
+    app: tauri::AppHandle,
+    base_url: String,
+    key: Option<String>,
+) -> Result<Vec<String>, String> {
+    let base_url = endpoint::base(&base_url)?;
+    let api_key = binding::probe(app, Kind::Ai, &base_url, "", key)?;
     let url = format!("{}/models", base_url.trim_end_matches('/'));
-    let client = reqwest::Client::new();
+    let client = endpoint::client().build().map_err(|_| "network_error")?;
     let response = client
         .get(&url)
         .bearer_auth(&api_key)
         .send()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| "network_error")?;
     if !response.status().is_success() {
         return Err(format!("API error {}", response.status()));
     }
-    let json: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    let json: serde_json::Value = response.json().await.map_err(|_| "network_error")?;
     let models = json["data"]
         .as_array()
         .map(|arr| {

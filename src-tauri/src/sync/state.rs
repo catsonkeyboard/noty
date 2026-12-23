@@ -1,94 +1,127 @@
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
-
+use super::safety::token;
 use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
-/// Per-file state recorded at the moment a file was last synced successfully.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileState {
     pub etag: String,
-    pub local_mtime: i64,
-    pub size: u64,
+    pub digest: String,
 }
-
-/// path (vault-relative, '/'-separated) → state at last successful sync
 pub type Snapshot = BTreeMap<String, FileState>;
 
-/// fnv1a-64 of the sync identity, so each (vault, server URL, remote dir)
-/// combination gets its own snapshot file. Including the sync target is a
-/// safety requirement: reusing a snapshot after the user points the same
-/// vault at a different server/folder would make the (empty) new target look
-/// like "remote deleted everything" and wipe the local vault.
-fn sync_id(key: &str) -> String {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in key.as_bytes() {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(0x100000001b3);
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Target {
+    pub vault: String,
+    pub url: String,
+    pub username: String,
+    pub directory: String,
+}
+impl Target {
+    pub fn path(&self, home: &Path) -> PathBuf {
+        home.join(".noty")
+            .join("sync")
+            .join(format!("v2-{}.json", token(self)))
     }
-    format!("{h:016x}")
-}
-
-pub fn snapshot_path(home: &Path, vault: &str, url: &str, remote_dir: &str) -> PathBuf {
-    home.join(".noty")
-        .join("sync")
-        .join(format!("{}.json", sync_id(&format!("{vault}\n{url}\n{remote_dir}"))))
-}
-
-pub fn load(path: &Path) -> Snapshot {
-    let Ok(content) = fs::read_to_string(path) else {
-        return Snapshot::new();
-    };
-    serde_json::from_str(&content).unwrap_or_default()
-}
-
-pub fn save(path: &Path, snap: &Snapshot) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    pub fn label(&self) -> String {
+        format!(
+            "{}\n{}\n{} / {}",
+            self.vault, self.username, self.url, self.directory
+        )
     }
-    let json = serde_json::to_string_pretty(snap).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct History {
+    pub schema: u8,
+    pub target: Target,
+    pub initialized: bool,
+    #[serde(default)]
+    pub deletion_hold: bool,
+    pub files: Snapshot,
+    /// Id of the planned pair of revisions -> saved remote copy.
+    pub pending: BTreeMap<String, String>,
+}
+impl History {
+    pub fn load(path: &Path, target: Target) -> Result<Self, String> {
+        match fs::read(path) {
+            Ok(bytes) => {
+                let h: History = serde_json::from_slice(&bytes).map_err(|_| "invalid_snapshot")?;
+                if h.schema != 2 || h.target != target {
+                    return Err("invalid_snapshot".into());
+                }
+                Ok(h)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self {
+                schema: 2,
+                target,
+                initialized: false,
+                deletion_hold: false,
+                files: Snapshot::new(),
+                pending: BTreeMap::new(),
+            }),
+            Err(_) => Err("snapshot_unavailable".into()),
+        }
+    }
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        crate::storage::write_json(path, self)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn roundtrip() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("snap.json");
-        let mut snap = Snapshot::new();
-        snap.insert(
-            "sub/笔记.md".to_string(),
-            FileState { etag: "abc123".into(), local_mtime: 1700000000, size: 42 },
+    fn isolates_account_and_preserves_legacy_snapshots() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let a = Target {
+            vault: "/v".into(),
+            url: "https://example.org".into(),
+            username: "a".into(),
+            directory: "notes".into(),
+        };
+        let path = a.path(root);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = path.with_file_name("old.json");
+        fs::write(&old, b"{}").unwrap();
+        let mut h = History::load(&path, a.clone()).unwrap();
+        assert!(!h.initialized);
+        h.initialized = true;
+        h.files.insert(
+            "sub/笔记.md".into(),
+            FileState {
+                etag: "\"1\"".into(),
+                digest: "x".into(),
+            },
         );
-        save(&path, &snap).unwrap();
-        assert_eq!(load(&path), snap);
-    }
-
-    #[test]
-    fn missing_or_invalid_file_yields_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("snap.json");
-        assert!(load(&path).is_empty());
-        std::fs::write(&path, "not json").unwrap();
-        assert!(load(&path).is_empty());
-    }
-
-    #[test]
-    fn snapshot_path_differs_per_vault_and_sync_target() {
-        let home = std::path::Path::new("/home/u");
-        let a = snapshot_path(home, "/vault/a", "https://dav.example.com/dav", "noty");
-        let other_vault = snapshot_path(home, "/vault/b", "https://dav.example.com/dav", "noty");
-        let other_url = snapshot_path(home, "/vault/a", "https://dav.other.com/dav", "noty");
-        let other_dir = snapshot_path(home, "/vault/a", "https://dav.example.com/dav", "notes");
-        assert_ne!(a, other_vault);
-        assert_ne!(a, other_url);
-        assert_ne!(a, other_dir);
-        assert!(a.starts_with("/home/u/.noty/sync"));
-        assert!(a.extension().is_some_and(|e| e == "json"));
+        h.save(&path).unwrap();
+        assert_eq!(History::load(&path, a.clone()).unwrap(), h);
+        for b in [
+            Target {
+                username: "b".into(),
+                ..a.clone()
+            },
+            Target {
+                directory: "other".into(),
+                ..a.clone()
+            },
+            Target {
+                vault: "/w".into(),
+                ..a.clone()
+            },
+            Target {
+                url: "https://other.test".into(),
+                ..a.clone()
+            },
+        ] {
+            assert_ne!(path, b.path(root));
+            assert!(History::load(&path, b).is_err());
+        }
+        fs::write(&path, b"bad").unwrap();
+        assert!(History::load(&path, a).is_err());
+        assert_eq!(fs::read(old).unwrap(), b"{}");
     }
 }

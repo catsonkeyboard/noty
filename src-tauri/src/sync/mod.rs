@@ -1,3 +1,6 @@
+mod listing;
+mod safety;
+use crate::secrets::binding::{self, Kind};
 pub mod engine;
 pub mod state;
 pub mod webdav;
@@ -13,17 +16,53 @@ pub async fn sync_now(
     app: AppHandle,
     guard: State<'_, SyncGuard>,
     vault: String,
+    manual: bool,
+    approval: Option<String>,
 ) -> Result<engine::SyncSummary, String> {
     let _lock = guard
         .0
         .try_lock()
         .map_err(|_| "sync already in progress".to_string())?;
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    let cfg = crate::config::load_config(app.clone())?.webdav;
-    let password = crate::secrets::get_webdav_password()?
-        .ok_or("WebDAV password is not set — open Settings → Sync")?;
-
-    let result = engine::run_sync(&app, &home, &vault, &cfg, &password).await;
+    let cfg = crate::config::load_config(app.clone())?;
+    if cfg.vault_path.as_deref() != Some(&vault) {
+        return Err("vault_changed".into());
+    }
+    if !manual && (!cfg.sync_ready || cfg.sync_auth.slot.is_none()) {
+        return Ok(engine::SyncSummary {
+            paused: true,
+            ..Default::default()
+        });
+    }
+    let password = binding::runtime(&cfg, Kind::Sync)?;
+    let result = engine::run_sync(
+        Some(&app),
+        &home,
+        &vault,
+        &cfg.webdav,
+        &password,
+        manual,
+        approval,
+    )
+    .await;
+    if manual
+        && !cfg.sync_ready
+        && result
+            .as_ref()
+            .is_ok_and(|r| r.preview.is_none() && !r.paused && r.skipped.is_empty())
+    {
+        let _lock = crate::config::MUTATION
+            .lock()
+            .map_err(|_| "config_unavailable")?;
+        let mut current = crate::config::load_config(app.clone())?;
+        if current.webdav == cfg.webdav
+            && current.vault_path == cfg.vault_path
+            && current.sync_auth == cfg.sync_auth
+        {
+            current.sync_ready = true;
+            crate::config::persist(&app, &current)?;
+        }
+    }
     match &result {
         Ok(summary) => app.emit("sync://done", summary).ok(),
         Err(e) => app.emit("sync://error", e.clone()).ok(),
@@ -35,14 +74,15 @@ pub async fn sync_now(
 /// password already stored in the keychain.
 #[tauri::command]
 pub async fn webdav_test_connection(
+    app: AppHandle,
     url: String,
     username: String,
     password: Option<String>,
 ) -> Result<(), String> {
-    let password = match password.filter(|p| !p.is_empty()) {
-        Some(p) => p,
-        None => crate::secrets::get_webdav_password()?
-            .ok_or("no password entered and none stored yet")?,
-    };
+    let url = crate::endpoint::base(&url)?;
+    let password = binding::probe(app, Kind::Sync, &url, &username, password)?;
     webdav::test_connection(&url, &username, &password).await
 }
+
+#[cfg(test)]
+mod integration;

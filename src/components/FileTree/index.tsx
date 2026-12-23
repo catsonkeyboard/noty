@@ -18,7 +18,6 @@ const FileTree = () => {
   const t = useSettingsStore((s) => s.t);
   const { tree, error, createNote, createFolder, move, expandDir } = useVaultStore();
   const openNote = useEditorStore((s) => s.openNote);
-  const handleRename = useEditorStore((s) => s.handleRename);
   const [filter, setFilter] = useState<string>("");
   const shown = filter.trim() ? filterTree(tree, filter.trim()) : tree;
   const applyFilter = (value: string) => {
@@ -40,8 +39,7 @@ const FileTree = () => {
     e.preventDefault();
     const from = e.dataTransfer.getData("noty/path");
     if (!from) return;
-    const newPath = await move(from, vaultPath);
-    if (newPath) handleRename(from, newPath);
+    await move(from, vaultPath);
   };
 
   return (

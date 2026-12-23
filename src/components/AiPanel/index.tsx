@@ -25,20 +25,20 @@ const AiPanel = () => {
   const { status, output, error, start, cancel, reset } = useLlmStore();
 
   const [prompt, setPrompt] = useState("");
-  const [keyMissing, setKeyMissing] = useState(false);
+  const [keyStatus, setKeyStatus] = useState<"checking" | "ready" | "missing" | "error">("checking");
   const outputRef = useRef<HTMLDivElement>(null);
-  const startedRef = useRef(false);
 
   // reset per open, check key, and kick off summarize immediately
   useEffect(() => {
     if (!mode) return;
     setPrompt("");
     reset();
-    startedRef.current = false;
+    let active = true;
+    setKeyStatus("checking");
     secretsApi.hasApiKey().then((has) => {
-      setKeyMissing(!has);
-      if (has && mode === "summarize" && !startedRef.current) {
-        startedRef.current = true;
+      if (!active) return;
+      setKeyStatus(has ? "ready" : "missing");
+      if (has && mode === "summarize") {
         const edState = useEditorStore.getState();
         const note = edState.editor?.getMarkdown() || edState.liveBody || "";
         const messages: ChatMessage[] = [
@@ -47,9 +47,11 @@ const AiPanel = () => {
         ];
         start(messages);
       }
+    }).catch(() => {
+      if (active) setKeyStatus("error");
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode]);
+    return () => { active = false; };
+  }, [mode, reset, start]);
 
   // keep the streaming output scrolled to the bottom
   useEffect(() => {
@@ -84,7 +86,7 @@ const AiPanel = () => {
       const current = edState.liveBody;
       const next = current ? `${current}\n\n${output}` : output;
       edState.markDirty(next);
-      edState.save(next);
+      void edState.flush();
     }
     close();
   };
@@ -111,9 +113,11 @@ const AiPanel = () => {
           </button>
         </div>
 
-        {keyMissing ? (
+        {keyStatus === "checking" ? (
+          <p className="p-6 text-sm text-muted-foreground">{t.credentialChecking}</p>
+        ) : keyStatus !== "ready" ? (
           <div className="flex flex-col items-center gap-3 p-6 text-sm text-muted-foreground">
-            <p>{t.aiNoKeyTitle}</p>
+            <p>{keyStatus === "error" ? t.credentialError : t.aiNoKeyTitle}</p>
             <Button
               size="sm"
               onClick={() => {

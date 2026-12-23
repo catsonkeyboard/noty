@@ -1,8 +1,5 @@
-use quick_xml::events::Event;
-use quick_xml::Reader;
-
 /// One entry from a PROPFIND multistatus response, path relative to the sync root.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct RemoteEntry {
     pub rel_path: String,
     pub etag: String,
@@ -10,95 +7,16 @@ pub struct RemoteEntry {
     pub is_dir: bool,
 }
 
-/// Strip surrounding quotes and the weak-validator prefix from an ETag value.
-pub fn normalize_etag(raw: &str) -> String {
-    raw.trim().trim_start_matches("W/").trim_matches('"').to_string()
+pub fn strong(tag: &str) -> bool {
+    tag.len() >= 2
+        && tag.starts_with('"')
+        && tag.ends_with('"')
+        && !tag[1..tag.len() - 1].contains('"')
+        && !tag.chars().any(char::is_control)
 }
-
-/// Parse a 207 multistatus body. `root_path` is the percent-decoded server
-/// path of the sync root, always with a trailing slash (e.g. "/dav/noty/").
-/// Entries outside the root, the root itself and hidden files are skipped.
-pub fn parse_multistatus(xml: &str, root_path: &str) -> Result<Vec<RemoteEntry>, String> {
-    #[derive(PartialEq)]
-    enum Field {
-        None,
-        Href,
-        Etag,
-        Length,
-    }
-
-    let mut reader = Reader::from_str(xml);
-    let mut entries = Vec::new();
-    let mut field = Field::None;
-    let mut href = String::new();
-    let mut etag = String::new();
-    let mut size: u64 = 0;
-    let mut is_dir = false;
-
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                b"response" => {
-                    href.clear();
-                    etag.clear();
-                    size = 0;
-                    is_dir = false;
-                }
-                b"href" => field = Field::Href,
-                b"getetag" => field = Field::Etag,
-                b"getcontentlength" => field = Field::Length,
-                b"collection" => is_dir = true,
-                _ => {}
-            },
-            Ok(Event::Empty(e)) if e.local_name().as_ref() == b"collection" => is_dir = true,
-            Ok(Event::Text(t)) => {
-                let text = t.xml_content().map_err(|e| e.to_string())?.trim().to_string();
-                match field {
-                    Field::Href => href = text,
-                    Field::Etag => etag = text,
-                    Field::Length => size = text.parse().unwrap_or(0),
-                    Field::None => {}
-                }
-            }
-            Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"href" | b"getetag" | b"getcontentlength" => field = Field::None,
-                b"response" => {
-                    let decoded = percent_encoding::percent_decode_str(&href)
-                        .decode_utf8_lossy()
-                        .into_owned();
-                    // href may be an absolute path or a full URL — reduce to a path
-                    let path = match decoded.split_once("://") {
-                        Some((_, rest)) => match rest.split_once('/') {
-                            Some((_, p)) => format!("/{p}"),
-                            None => "/".to_string(),
-                        },
-                        None => decoded,
-                    };
-                    if let Some(rel) = path.strip_prefix(root_path) {
-                        let normalized = rel.replace('\\', "/");
-                        let rel = normalized.trim_matches('/').to_string();
-                        let segments: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
-                        let has_invalid = segments.iter().any(|s| {
-                            *s == ".." || *s == "." || s.starts_with('.') || s.contains(':')
-                        });
-                        if !rel.is_empty() && !has_invalid {
-                            entries.push(RemoteEntry {
-                                rel_path: rel,
-                                etag: normalize_etag(&etag),
-                                size,
-                                is_dir,
-                            });
-                        }
-                    }
-                }
-                _ => {}
-            },
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(format!("bad multistatus XML: {e}")),
-            _ => {}
-        }
-    }
-    Ok(entries)
+#[cfg(test)]
+fn parse_multistatus(xml: &str, root: &str) -> Result<Vec<RemoteEntry>, String> {
+    super::listing::parse(xml, root, None)
 }
 
 use std::collections::{BTreeMap, HashSet};
@@ -149,11 +67,9 @@ impl WebdavClient {
         username: &str,
         password: &str,
     ) -> Result<Self, String> {
-        let base = base_url.trim().trim_end_matches('/').to_string();
-        if base.is_empty() {
-            return Err("WebDAV URL is not configured".to_string());
-        }
-        let http = reqwest::Client::builder()
+        let base = crate::endpoint::base(base_url)?;
+        let remote_dir = crate::endpoint::directory(remote_dir)?;
+        let http = crate::endpoint::client()
             .timeout(std::time::Duration::from_secs(60))
             .build()
             .map_err(|e| e.to_string())?;
@@ -165,7 +81,7 @@ impl WebdavClient {
                 .filter(|s| !s.is_empty())
                 .map(String::from)
                 .collect(),
-            username: username.to_string(),
+            username: username.trim().to_string(),
             password: password.to_string(),
         })
     }
@@ -188,11 +104,18 @@ impl WebdavClient {
     /// Percent-decoded server path of the sync root with trailing slash,
     /// used to relativize PROPFIND hrefs (e.g. "/dav/noty/").
     fn root_path(&self) -> String {
-        let after_scheme = self.base.split_once("://").map(|(_, r)| r).unwrap_or(&self.base);
+        let after_scheme = self
+            .base
+            .split_once("://")
+            .map(|(_, r)| r)
+            .unwrap_or(&self.base);
         let mut p = match after_scheme.find('/') {
             Some(i) => after_scheme[i..].trim_end_matches('/').to_string(),
             None => String::new(),
         };
+        p = percent_encoding::percent_decode_str(&p)
+            .decode_utf8_lossy()
+            .into_owned();
         for seg in &self.root_segments {
             p.push('/');
             p.push_str(seg);
@@ -222,9 +145,9 @@ impl WebdavClient {
                         return Ok(resp);
                     }
                 }
-                Err(e) => {
+                Err(_) => {
                     if attempt == 3 {
-                        return Err(format!("network error: {e}"));
+                        return Err("network_error".into());
                     }
                 }
             }
@@ -244,8 +167,13 @@ impl WebdavClient {
         let resp = self.send_retry(req).await?;
         match resp.status().as_u16() {
             207 => {
-                let text = resp.text().await.map_err(|e| e.to_string())?;
-                Ok(Propfind::Entries(parse_multistatus(&text, &self.root_path())?))
+                let bytes = resp.bytes().await.map_err(|_| "network_error")?;
+                let xml = std::str::from_utf8(&bytes).map_err(|_| "incomplete_listing")?;
+                Ok(Propfind::Entries(super::listing::parse(
+                    xml,
+                    &self.root_path(),
+                    Some((rel, &self.base)),
+                )?))
             }
             400 | 501 => Ok(Propfind::Unsupported),
             // jianguoyun answers Depth:infinity with 403; on any other depth
@@ -253,7 +181,8 @@ impl WebdavClient {
             403 if depth == "infinity" => Ok(Propfind::Unsupported),
             403 => Err("server refused PROPFIND (permission denied)".to_string()),
             401 => Err("authentication failed — check username / app password".to_string()),
-            404 => Ok(Propfind::Entries(Vec::new())),
+            404 if rel.is_empty() => Err("missing_root".into()),
+            404 => Err("incomplete_listing".into()),
             s => Err(format!("PROPFIND failed with status {s}")),
         }
     }
@@ -264,9 +193,28 @@ impl WebdavClient {
         let mut files = BTreeMap::new();
         match self.propfind_dir("", "infinity").await? {
             Propfind::Entries(entries) => {
+                let listed: HashSet<_> = entries
+                    .iter()
+                    .filter(|e| e.is_dir)
+                    .map(|e| e.rel_path.as_str())
+                    .collect();
+                if entries.iter().any(|e| {
+                    e.rel_path
+                        .rsplit_once('/')
+                        .is_some_and(|(parent, _)| !listed.contains(parent))
+                }) {
+                    return Err("incomplete_listing".into());
+                }
                 for e in entries {
                     if !e.is_dir {
-                        files.insert(e.rel_path, RemoteFile { etag: e.etag, size: e.size });
+                        files.insert(
+                            e.rel_path,
+                            RemoteFile {
+                                etag: e.etag,
+                                size: e.size,
+                                digest: String::new(),
+                            },
+                        );
                     }
                 }
             }
@@ -286,12 +234,22 @@ impl WebdavClient {
                         if e.rel_path == dir {
                             continue; // the directory itself
                         }
+                        if e.rel_path.rsplit_once('/').map_or("", |(p, _)| p) != dir {
+                            return Err("incomplete_listing".into());
+                        }
                         if e.is_dir {
                             if visited.insert(e.rel_path.clone()) {
                                 dirs.push(e.rel_path);
                             }
                         } else {
-                            files.insert(e.rel_path, RemoteFile { etag: e.etag, size: e.size });
+                            files.insert(
+                                e.rel_path,
+                                RemoteFile {
+                                    etag: e.etag,
+                                    size: e.size,
+                                    digest: String::new(),
+                                },
+                            );
                         }
                     }
                 }
@@ -300,56 +258,70 @@ impl WebdavClient {
         Ok(files)
     }
 
-    pub async fn get(&self, rel: &str) -> Result<Vec<u8>, String> {
-        let resp = self.send_retry(self.auth(self.http.get(self.url_for(rel)))).await?;
-        if !resp.status().is_success() {
-            return Err(format!("GET {rel} failed with status {}", resp.status()));
-        }
-        Ok(resp.bytes().await.map_err(|e| e.to_string())?.to_vec())
+    pub async fn missing(&self, rel: &str) -> Result<bool, String> {
+        let req = self
+            .auth(self.http.request(method("PROPFIND"), self.url_for(rel)))
+            .header("Depth", "0")
+            .body(PROPFIND_BODY);
+        Ok(self.send_retry(req).await?.status().as_u16() == 404)
     }
-
-    /// PUT the file; returns the new ETag when the server sends one back.
-    pub async fn put(&self, rel: &str, body: Vec<u8>) -> Result<Option<String>, String> {
-        let resp = self
-            .send_retry(self.auth(self.http.put(self.url_for(rel))).body(body))
-            .await?;
-        if !resp.status().is_success() {
-            return Err(format!("PUT {rel} failed with status {}", resp.status()));
+    pub async fn get(&self, rel: &str, etag: &str) -> Result<Vec<u8>, String> {
+        let mut req = self.auth(self.http.get(self.url_for(rel)));
+        if strong(etag) {
+            req = req.header("If-Match", etag);
+        }
+        let resp = self.send_retry(req).await?;
+        if resp.status().as_u16() != 200 {
+            return Err(format!("GET failed: {}", resp.status()));
+        }
+        if strong(etag) && resp.headers().get("etag").is_some_and(|v| v != etag) {
+            return Err("remote_changed".into());
+        }
+        Ok(resp.bytes().await.map_err(|_| "network_error")?.to_vec())
+    }
+    pub async fn put(
+        &self,
+        rel: &str,
+        body: Vec<u8>,
+        previous: Option<&str>,
+    ) -> Result<String, String> {
+        let req = self.auth(self.http.put(self.url_for(rel))).body(body);
+        let req = match previous {
+            Some(tag) if strong(tag) => req.header("If-Match", tag),
+            None => req.header("If-None-Match", "*"),
+            _ => return Err("weak_etag".into()),
+        };
+        // Don't replay an ambiguous write. The next run compares actual content.
+        let resp = req.send().await.map_err(|_| "network_error")?;
+        if !matches!(resp.status().as_u16(), 200 | 201 | 204) {
+            return Err(format!("PUT failed: {}", resp.status()));
         }
         Ok(resp
             .headers()
             .get("etag")
             .and_then(|v| v.to_str().ok())
-            .map(normalize_etag))
+            .unwrap_or_default()
+            .into())
     }
-
-    /// Fetch the current ETag of a single file (fallback after a PUT
-    /// whose response carried no ETag header).
-    pub async fn file_etag(&self, rel: &str) -> Result<String, String> {
-        let req = self
-            .auth(self.http.request(method("PROPFIND"), self.url_for(rel)))
-            .header("Depth", "0")
-            .header("Content-Type", "application/xml")
-            .body(PROPFIND_BODY);
-        let resp = self.send_retry(req).await?;
-        if resp.status().as_u16() != 207 {
-            return Err(format!("PROPFIND {rel} failed with status {}", resp.status()));
+    pub async fn delete(&self, rel: &str, tag: &str) -> Result<(), String> {
+        if !strong(tag) {
+            return Err("weak_etag".into());
         }
-        let text = resp.text().await.map_err(|e| e.to_string())?;
-        let entries = parse_multistatus(&text, &self.root_path())?;
-        Ok(entries.into_iter().next().map(|e| e.etag).unwrap_or_default())
-    }
-
-    pub async fn delete(&self, rel: &str) -> Result<(), String> {
         let resp = self
-            .send_retry(self.auth(self.http.delete(self.url_for(rel))))
-            .await?;
-        match resp.status().as_u16() {
-            200..=299 | 404 => Ok(()),
-            s => Err(format!("DELETE {rel} failed with status {s}")),
+            .auth(self.http.delete(self.url_for(rel)))
+            .header("If-Match", tag)
+            .send()
+            .await
+            .map_err(|_| "network_error")?;
+        if matches!(resp.status().as_u16(), 200 | 204) {
+            Ok(())
+        } else {
+            Err(format!("DELETE failed: {}", resp.status()))
         }
     }
-
+    pub async fn check_base(&self) -> Result<(), String> {
+        test_connection(&self.base, &self.username, &self.password).await
+    }
     /// Create one directory (root-relative). 405 means it already exists.
     pub async fn mkcol(&self, rel: &str) -> Result<(), String> {
         let url = format!("{}/", self.url_for(rel));
@@ -376,7 +348,9 @@ impl WebdavClient {
                 .await?;
             match resp.status().as_u16() {
                 200..=299 | 405 => {}
-                401 => return Err("authentication failed — check username / app password".to_string()),
+                401 => {
+                    return Err("authentication failed — check username / app password".to_string())
+                }
                 s => return Err(format!("MKCOL failed with status {s}")),
             }
         }
@@ -459,9 +433,24 @@ mod tests {
         assert_eq!(
             entries,
             vec![
-                RemoteEntry { rel_path: "笔记.md".into(), etag: "abc123".into(), size: 42, is_dir: false },
-                RemoteEntry { rel_path: "sub".into(), etag: "d1".into(), size: 0, is_dir: true },
-                RemoteEntry { rel_path: "sub/a.md".into(), etag: "weak-9".into(), size: 7, is_dir: false },
+                RemoteEntry {
+                    rel_path: "笔记.md".into(),
+                    etag: r#""abc123""#.into(),
+                    size: 42,
+                    is_dir: false
+                },
+                RemoteEntry {
+                    rel_path: "sub".into(),
+                    etag: r#""d1""#.into(),
+                    size: 0,
+                    is_dir: true
+                },
+                RemoteEntry {
+                    rel_path: "sub/a.md".into(),
+                    etag: r#"W/"weak-9""#.into(),
+                    size: 7,
+                    is_dir: false
+                },
             ]
         );
     }
@@ -472,7 +461,7 @@ mod tests {
 <D:multistatus xmlns:D="DAV:">
   <D:response>
     <D:href>https://dav.example.com/dav/noty/a.md</D:href>
-    <D:propstat><D:prop><D:getetag>"x"</D:getetag><D:resourcetype/></D:prop></D:propstat>
+    <D:propstat><D:prop><D:getetag>"x"</D:getetag><D:resourcetype/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
   </D:response>
 </D:multistatus>"#;
         let entries = parse_multistatus(xml, "/dav/noty/").unwrap();
@@ -481,22 +470,32 @@ mod tests {
     }
 
     #[test]
-    fn ignores_entries_outside_root() {
+    fn decodes_xml_references_before_url_escapes() {
+        let xml = r#"<multistatus><response><href>/dav/A%20&amp;%20B.md</href>
+            <propstat><prop><getetag>&quot;tag-1&quot;</getetag></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>"#;
+        let entries = parse_multistatus(xml, "/dav/").unwrap();
+        assert_eq!(entries[0].rel_path, "A & B.md");
+        assert_eq!(entries[0].etag, r#""tag-1""#);
+    }
+
+    #[test]
+    fn rejects_entries_outside_root() {
         let xml = r#"<?xml version="1.0"?>
 <D:multistatus xmlns:D="DAV:">
   <D:response>
     <D:href>/dav/other/a.md</D:href>
-    <D:propstat><D:prop><D:getetag>"x"</D:getetag><D:resourcetype/></D:prop></D:propstat>
+    <D:propstat><D:prop><D:getetag>"x"</D:getetag><D:resourcetype/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
   </D:response>
 </D:multistatus>"#;
-        assert!(parse_multistatus(xml, "/dav/noty/").unwrap().is_empty());
+        assert!(parse_multistatus(xml, "/dav/noty/").is_err());
     }
 
     #[test]
-    fn normalize_etag_strips_quotes_and_weak_prefix() {
-        assert_eq!(normalize_etag("\"abc\""), "abc");
-        assert_eq!(normalize_etag("W/\"abc\""), "abc");
-        assert_eq!(normalize_etag("  abc "), "abc");
+    fn only_strong_tags_permit_overwriting() {
+        assert!(strong(r#""abc""#));
+        assert!(!strong(r#"W/"abc""#));
+        assert!(!strong("abc"));
+        assert!(!strong(""));
     }
 
     #[test]
@@ -521,5 +520,66 @@ mod tests {
         assert_eq!(c.root_path(), "/dav/noty/");
         let c2 = WebdavClient::new("https://dav.example.com", "", "u", "p").unwrap();
         assert_eq!(c2.root_path(), "/");
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+    #[test]
+    fn endpoint_policy() {
+        for url in [
+            "http://remote.test",
+            "https://user:p@remote.test",
+            "https://remote.test/?token=x",
+            "https://host/a%2fb",
+            "https://host/%2e%2e/x",
+            "https://host/#x",
+            "http://localhost.other",
+        ] {
+            assert!(WebdavClient::new(url, "noty", "u", "p").is_err(), "{url}");
+        }
+        for dir in ["../a", "a/../b", "a\\b", "%2e%2e", "a//b"] {
+            assert!(WebdavClient::new("https://example.org", dir, "u", "p").is_err());
+        }
+        let c = WebdavClient::new("https://EXAMPLE.org:443/api/", "", "u", "p").unwrap();
+        assert_eq!(c.base, "https://example.org/api");
+        assert!(WebdavClient::new("http://[::1]:8000", "", "u", "p").is_ok());
+    }
+}
+#[cfg(test)]
+mod safety_tests {
+    use super::*;
+    #[test]
+    fn partial_listing_stops_sync() {
+        let entry = "<response><href>/dav/a.md</href><status>HTTP/1.1 200 OK</status></response>";
+        for xml in [
+            format!("<multistatus>{entry}"),
+            format!("<multistatus>{entry}{entry}</multistatus>"),
+            format!(
+                "<multistatus>{}</multistatus>",
+                entry.replace("200 OK", "403 Forbidden")
+            ),
+            "<html/>".to_owned(),
+        ] {
+            assert!(parse_multistatus(&xml, "/dav/").is_err(), "{xml}");
+        }
+    }
+    #[tokio::test]
+    async fn missing_directory_is_not_success() {
+        use std::io::{Read, Write};
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = socket.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut s, _) = socket.accept().unwrap();
+            let _ = s.read(&mut [0; 4096]);
+            s.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+        });
+        assert!(test_connection(&format!("http://{addr}"), "test", "fake")
+            .await
+            .is_err());
     }
 }

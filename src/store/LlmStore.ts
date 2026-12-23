@@ -24,7 +24,7 @@ export const useLlmStore = create<LlmState>()((set, get) => ({
   error: null,
 
   start: async (messages) => {
-    const { llmBaseUrl, llmModel } = useSettingsStore.getState();
+    const { llmModel } = useSettingsStore.getState();
     if (!llmModel) {
       set({ status: "error", error: "No model configured — set one in Settings → AI." });
       return;
@@ -44,7 +44,7 @@ export const useLlmStore = create<LlmState>()((set, get) => ({
 
     try {
       await invoke("llm_stream", {
-        request: { baseUrl: llmBaseUrl, model: llmModel, messages },
+        request: { model: llmModel, messages },
         onEvent,
       });
     } catch (e) {

@@ -15,6 +15,16 @@ pub struct AppConfig {
     pub editor_width: Option<String>,
     pub llm: LlmConfig,
     pub webdav: WebdavConfig,
+    pub ai_auth: Auth,
+    pub sync_auth: Auth,
+    pub sync_ready: bool,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Auth {
+    pub slot: Option<String>,
+    pub retired: Vec<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -38,33 +48,68 @@ fn config_file(home: &Path) -> PathBuf {
     home.join(".noty").join("config.json")
 }
 
-fn load_from(path: &Path) -> AppConfig {
-    let Ok(content) = fs::read_to_string(path) else {
-        return AppConfig::default();
-    };
-    serde_json::from_str(&content).unwrap_or_default()
-}
+pub static MUTATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn save_to(path: &Path, config: &AppConfig) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+fn load_from(path: &Path) -> Result<AppConfig, String> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| "config_invalid".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AppConfig::default()),
+        Err(_) => Err("config_unavailable".into()),
     }
-    let json = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
-
+fn save_to(path: &Path, config: &AppConfig) -> Result<(), String> {
+    crate::storage::write_json(path, config).map_err(|_| "config_save_failed".into())
+}
+fn path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(config_file(
+        &app.path().home_dir().map_err(|_| "config_unavailable")?,
+    ))
+}
+pub fn persist(app: &tauri::AppHandle, config: &AppConfig) -> Result<(), String> {
+    save_to(&path(app)?, config)
+}
 #[tauri::command]
 pub fn load_config(app: tauri::AppHandle) -> Result<AppConfig, String> {
-    let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    Ok(load_from(&config_file(&home)))
+    load_from(&path(&app)?)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Patch {
+    vault_path: Option<String>,
+    theme: Option<String>,
+    language: Option<String>,
+    editor_width: Option<String>,
+}
 #[tauri::command]
-pub fn save_config(app: tauri::AppHandle, config: AppConfig) -> Result<(), String> {
-    let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    save_to(&config_file(&home), &config)
+pub async fn save_config(
+    app: tauri::AppHandle,
+    guard: tauri::State<'_, crate::sync::SyncGuard>,
+    patch: Patch,
+) -> Result<(), String> {
+    let _sync = if patch.vault_path.is_some() {
+        Some(guard.0.try_lock().map_err(|_| "sync_busy")?)
+    } else {
+        None
+    };
+    let _guard = MUTATION.lock().map_err(|_| "config_unavailable")?;
+    let mut c = load_config(app.clone())?;
+    if patch.vault_path.is_some() {
+        if c.vault_path != patch.vault_path {
+            c.sync_ready = false;
+        }
+        c.vault_path = patch.vault_path;
+    }
+    if patch.theme.is_some() {
+        c.theme = patch.theme;
+    }
+    if patch.language.is_some() {
+        c.language = patch.language;
+    }
+    if patch.editor_width.is_some() {
+        c.editor_width = patch.editor_width;
+    }
+    persist(&app, &c)
 }
 
 #[cfg(test)]
@@ -76,6 +121,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = config_file(dir.path());
         let config = AppConfig {
+            sync_ready: false,
+            ai_auth: Default::default(),
+            sync_auth: Default::default(),
             vault_path: Some("/tmp/vault".into()),
             theme: Some("dark".into()),
             language: Some("zh-CN".into()),
@@ -93,7 +141,7 @@ mod tests {
             },
         };
         save_to(&path, &config).unwrap();
-        assert_eq!(load_from(&path), config);
+        assert_eq!(load_from(&path).unwrap(), config);
         // written as camelCase JSON for hand-editing
         let raw = fs::read_to_string(&path).unwrap();
         assert!(raw.contains("\"vaultPath\""));
@@ -103,13 +151,13 @@ mod tests {
     }
 
     #[test]
-    fn missing_or_invalid_file_yields_defaults() {
+    fn only_missing_file_yields_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let path = config_file(dir.path());
-        assert_eq!(load_from(&path), AppConfig::default());
+        assert_eq!(load_from(&path).unwrap(), AppConfig::default());
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "not json").unwrap();
-        assert_eq!(load_from(&path), AppConfig::default());
+        assert!(load_from(&path).is_err());
     }
 
     #[test]
@@ -118,7 +166,7 @@ mod tests {
         let path = config_file(dir.path());
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, r#"{"theme":"light"}"#).unwrap();
-        let cfg = load_from(&path);
+        let cfg = load_from(&path).unwrap();
         assert_eq!(cfg.theme.as_deref(), Some("light"));
         assert!(cfg.vault_path.is_none());
         assert!(cfg.llm.base_url.is_none());

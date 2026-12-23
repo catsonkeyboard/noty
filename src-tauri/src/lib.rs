@@ -1,6 +1,8 @@
 mod config;
+mod endpoint;
 mod llm;
 mod secrets;
+mod storage;
 mod sync;
 mod vault;
 
@@ -29,14 +31,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(llm::LlmState::default())
         .manage(sync::SyncGuard::default())
-        .manage(vault::search::SearchIndex::default())
+        .manage(vault::search::SearchIndex::new())
         .invoke_handler(tauri::generate_handler![
             config::load_config,
+            endpoint::binding_target,
             config::save_config,
             vault::fs_ops::ensure_default_vault,
             vault::fs_ops::list_vault,
             vault::fs_ops::read_note,
             vault::fs_ops::write_note,
+            vault::fs_ops::save_draft_copy,
             vault::fs_ops::create_note,
             vault::fs_ops::create_folder,
             vault::fs_ops::rename_entry,
@@ -46,13 +50,11 @@ pub fn run() {
             llm::llm_stream,
             llm::llm_cancel,
             llm::list_models,
-            secrets::set_api_key,
-            secrets::get_api_key,
-            secrets::has_api_key,
-            secrets::delete_api_key,
-            secrets::set_webdav_password,
-            secrets::has_webdav_password,
-            secrets::delete_webdav_password,
+            secrets::binding::save_service,
+            secrets::binding::credential_status,
+            secrets::binding::manage_credential,
+            secrets::legacy::has_legacy_credentials,
+            secrets::legacy::migrate_legacy_credentials,
             sync::sync_now,
             sync::webdav_test_connection,
         ])

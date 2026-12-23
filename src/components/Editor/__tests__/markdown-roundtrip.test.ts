@@ -1,30 +1,20 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import { Editor } from "@tiptap/core";
-import StarterKit from "@tiptap/starter-kit";
-import { Markdown } from "@tiptap/markdown";
-import { TaskItem, TaskList } from "@tiptap/extension-list";
-import { TableKit } from "@tiptap/extension-table";
-import Image from "@tiptap/extension-image";
-import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
-import { common, createLowlight } from "lowlight";
+import { markdownExtensions } from "../markdownExtensions";
 
-const makeEditor = (markdown: string) =>
-  new Editor({
-    extensions: [
-      StarterKit.configure({ codeBlock: false }),
-      CodeBlockLowlight.configure({ lowlight: createLowlight(common) }),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      TableKit.configure({ table: { resizable: false } }),
-      Image,
-      Markdown,
-    ],
+const roundtrip = (markdown: string) => {
+  const editor = new Editor({
+    extensions: markdownExtensions(),
     content: markdown,
     contentType: "markdown",
   });
-
-const roundtrip = (markdown: string) => makeEditor(markdown).getMarkdown();
+  try {
+    return editor.getMarkdown();
+  } finally {
+    editor.destroy();
+  }
+};
 
 describe("markdown roundtrip", () => {
   it("keeps headings, lists and emphasis stable", () => {

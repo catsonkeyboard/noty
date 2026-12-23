@@ -18,7 +18,7 @@ Your notes are plain `.md` files in a folder you choose (your **vault**) — no 
 - **AI integration** — works with any OpenAI-compatible API (OpenAI, DeepSeek, Ollama, …):
   - *Ask AI*: generate content from a prompt and insert it at the cursor
   - *Summarize note*: streaming summary of the current note
-  - API key is stored in the **system keychain**, never on disk
+- **Two-way WebDAV sync** — manual, on startup or scheduled, with conflict copies for concurrent edits
 - **Quality of life** — breadcrumb navigation, word count and vault switcher in the status bar, adjustable editor width, dark/light/system theme, auto-save with debounce
 
 ## Keyboard Shortcuts
@@ -79,7 +79,21 @@ Settings live in `~/.noty/config.json` and can be edited by hand:
 }
 ```
 
-The AI API key is **not** stored here — it is kept in the operating system keychain (set it in *Settings → AI* inside the app).
+### Credentials and migration
+
+Noty stores AI API keys and WebDAV passwords only in macOS Keychain, Windows Credential Manager or Linux Secret Service. If the store is unavailable, unlock or start it and restart Noty if necessary. There is no file fallback. Do not embed passwords or tokens in service URLs: URLs are saved in `config.json`.
+
+Older versions may have left `~/.noty/.secrets` (possibly just `{}`). Noty no longer uses this file for AI or sync. Quit older versions, then choose **Migrate and remove file** in the banner. Noty removes the old file only after verifying every credential by reading it back and checking that the file did not change. You can retry a failed import. Conflicting credentials are not overwritten; verify or rotate them before removing the old file manually.
+
+Removing a file is not secure erasure and does not remove backups. If the file ever held live credentials, consider revoking and replacing them at the provider.
+
+### After upgrading: confirm services and sync
+
+Changes to AI and WebDAV settings are drafts until saved. Check the destination before binding an old credential. Credentials are scoped to the service and base URL (including the path), plus the WebDAV user. Changing identity requires a new credential or explicitly removing the old one. Use HTTPS; plain HTTP is limited to loopback. Embedded credentials, query strings, fragments and redirects are not supported. Use the final service URL. Connection tests and model refreshes may send a newly entered secret to the draft destination without saving it.
+
+Start a manual sync from the status bar after switching targets or upgrading. Inspect the account, paths and directions. Creating a missing directory and applying file changes are separate decisions. The first comparison does not propagate deletions: a file previously deleted on only one side can reappear. Conflicts keep the remote copy beside the original before a conditional upload. A server without strong ETags can prevent safe overwrites/deletes; resolve skipped files manually. An empty side blocks mass deletion, and large deletion sets need confirmation. Local sync deletions go to `.trash` inside the vault.
+
+Saving checks the original file content, including frontmatter. If another editor changed or deleted the note, keep your draft with **Save draft as copy** or explicitly discard it to reload. Keep Noty open until the draft is saved. This is not a cross-process lock: avoid simultaneous writers and keep backups. New notes use private temporary files; Unix replacements preserve the original permission bits.
 
 ### Using a local model
 
@@ -115,7 +129,7 @@ Files without frontmatter are opened fine — metadata is generated on first sav
 | Editor | Tiptap 3 + official markdown serialization |
 | State | Zustand 5 |
 | AI | OpenAI-compatible chat completions, streamed via Rust `reqwest` + Tauri IPC channels |
-| Secrets | System keychain (`keyring`) |
+| Secrets | OS credential store only (`keyring`) |
 
 ## License
 

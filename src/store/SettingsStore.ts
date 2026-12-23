@@ -47,14 +47,18 @@ type SettingsState = {
   /** 0 = auto sync disabled */
   webdavAutoSyncIntervalMins: number;
   t: Translations;
-  setWebdav: (patch: Partial<WebdavSettings>) => Promise<void>;
+  configError: boolean;
+  saveService: (
+    service: ({ kind: "ai"; llm: AppConfig["llm"] } | { kind: "sync"; webdav: AppConfig["webdav"] }) & {
+      secret: string | null;
+      bind: boolean;
+    },
+  ) => Promise<void>;
   hydrate: () => Promise<void>;
   setVaultPath: (path: string) => Promise<void>;
   setTheme: (theme: Theme) => Promise<void>;
   setLanguage: (language: Language) => Promise<void>;
   setEditorWidth: (width: EditorWidth) => Promise<void>;
-  setLlmBaseUrl: (url: string) => Promise<void>;
-  setLlmModel: (model: string) => Promise<void>;
 };
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
@@ -66,35 +70,34 @@ const detectDefaultLanguage = (): Language => {
   return "en";
 };
 
-export const useSettingsStore = create<SettingsState>()((set, get) => {
-  /** Write the whole current state back to ~/.noty/config.json. */
-  const persist = async () => {
-    const s = get();
-    const config: AppConfig = {
-      vaultPath: s.vaultPath,
-      theme: s.theme,
-      language: s.language,
-      editorWidth: s.editorWidth,
-      llm: { baseUrl: s.llmBaseUrl, model: s.llmModel || null },
-      webdav: {
-        url: s.webdavUrl || null,
-        username: s.webdavUsername || null,
-        remoteDir: s.webdavRemoteDir || null,
-        syncOnStart: s.webdavSyncOnStart,
-        autoSyncIntervalMins: s.webdavAutoSyncIntervalMins,
-      },
-    };
-    try {
-      await invoke("save_config", { config });
-    } catch (e) {
-      console.error("failed to save config:", e);
-    }
+export const useSettingsStore = create<SettingsState>()((set) => {
+  let queue = Promise.resolve();
+  const enqueue = (job: () => Promise<void>) => {
+    const task = queue.then(job);
+    queue = task.catch(() => {});
+    return task;
   };
+  const persist = (
+    patch: Partial<Pick<AppConfig, "vaultPath" | "theme" | "language" | "editorWidth">>,
+  ) =>
+    enqueue(async () => {
+      try {
+        await invoke("save_config", { patch });
+        set({
+          ...patch,
+          ...(patch.language && { t: dictionaries[patch.language] }),
+          configError: false,
+        } as Partial<SettingsState>);
+      } catch {
+        set({ configError: true });
+      }
+    });
 
   const defaultLang = detectDefaultLanguage();
 
   return {
     hydrated: false,
+    configError: false,
     vaultPath: null,
     theme: "system",
     language: defaultLang,
@@ -132,37 +135,27 @@ export const useSettingsStore = create<SettingsState>()((set, get) => {
         });
       } catch (e) {
         console.error("failed to load config:", e);
-        set({ hydrated: true });
+        set({ hydrated: true, configError: true });
       }
     },
 
-    setVaultPath: async (path) => {
-      set({ vaultPath: path });
-      await persist();
-    },
-    setTheme: async (theme) => {
-      set({ theme });
-      await persist();
-    },
-    setLanguage: async (language) => {
-      set({ language, t: dictionaries[language] });
-      await persist();
-    },
-    setEditorWidth: async (width) => {
-      set({ editorWidth: width });
-      await persist();
-    },
-    setLlmBaseUrl: async (url) => {
-      set({ llmBaseUrl: url });
-      await persist();
-    },
-    setLlmModel: async (model) => {
-      set({ llmModel: model });
-      await persist();
-    },
-    setWebdav: async (patch) => {
-      set(patch);
-      await persist();
-    },
+    setVaultPath: (vaultPath) => persist({ vaultPath }),
+    setTheme: (theme) => persist({ theme }),
+    setLanguage: (language) => persist({ language }),
+    setEditorWidth: (editorWidth) => persist({ editorWidth }),
+    saveService: (service) =>
+      enqueue(async () => {
+        const { llm, webdav } = await invoke<AppConfig>("save_service", { service });
+        if (service.kind === "ai")
+          set({ llmBaseUrl: llm.baseUrl ?? DEFAULT_BASE_URL, llmModel: llm.model ?? "" });
+        else
+          set({
+            webdavUrl: webdav.url ?? "",
+            webdavUsername: webdav.username ?? "",
+            webdavRemoteDir: webdav.remoteDir ?? "noty",
+            webdavSyncOnStart: webdav.syncOnStart ?? true,
+            webdavAutoSyncIntervalMins: webdav.autoSyncIntervalMins ?? 10,
+          });
+      }),
   };
 });

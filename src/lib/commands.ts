@@ -61,8 +61,7 @@ const isEditorFocused = () => {
 };
 
 const toggleSource = async () => {
-  const flush = ed().pendingFlush;
-  if (flush) await flush();
+  if (!(await ed().flush())) return;
   const mode = ui().viewMode === "rich" ? "source" : "rich";
   ui().setViewMode(mode);
 };
@@ -119,8 +118,7 @@ export function buildCommands(): Command[] {
       shortcuts: [{ combo: "mod+s" }],
       when: hasNote,
       run: async () => {
-        const flush = ed().pendingFlush;
-        if (flush) await flush();
+        await ed().flush();
       },
     },
     {
@@ -211,7 +209,7 @@ export function buildCommands(): Command[] {
       group: "tab",
       shortcuts: [{ combo: "mod+shift+w" }],
       when: hasTabs,
-      run: () => ed().closeAll(),
+      run: async () => { await ed().closeAll(); },
     },
     {
       id: "tab.reopen",

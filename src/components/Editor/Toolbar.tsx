@@ -38,20 +38,12 @@ const ToolButton = ({
 
 const Toolbar = () => {
   const viewMode = useUiStore((s) => s.viewMode);
-  const setViewMode = useUiStore((s) => s.setViewMode);
   const rightPanel = useUiStore((s) => s.rightPanel);
   const toggleRightPanel = useUiStore((s) => s.toggleRightPanel);
   const setAiPanel = useUiStore((s) => s.setAiPanel);
   const editorWidth = useSettingsStore((s) => s.editorWidth);
   const setEditorWidth = useSettingsStore((s) => s.setEditorWidth);
   const saveStatus = useEditorStore((s) => s.saveStatus);
-
-  const toggleSource = async () => {
-    // persist pending edits before swapping editors
-    const flush = useEditorStore.getState().pendingFlush;
-    if (flush) await flush();
-    setViewMode(viewMode === "rich" ? "source" : "rich");
-  };
 
   return (
     <div className="flex shrink-0 items-center gap-1">
@@ -70,7 +62,7 @@ const Toolbar = () => {
       <ToolButton
         title={titleWithShortcut(cmd("view.source-toggle"))}
         active={viewMode === "source"}
-        onClick={toggleSource}
+        onClick={cmd("view.source-toggle").run}
       >
         <FileCode2Icon size={15} />
       </ToolButton>
