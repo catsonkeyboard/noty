@@ -76,7 +76,9 @@ pnpm tauri build
 
 ### 下载桌面测试包
 
-工作流进入默认分支后，打开 **Actions → Build Desktop Apps → Run workflow**，选择分支并启动构建。该工作流仅手动触发。进入本次运行的摘要页，在 **Artifacts** 中下载对应平台的 ZIP，产物保留 14 天。
+日常改动提交到 `main`。需要打包时，手动将 `main` 合并到 `build` 并推送，或在 GitHub 合并目标为 `build` 的 PR。只有更新已有的 `build` 分支才会打包，直接推送也会触发，请勿在该分支直接提交。
+
+打开 **Actions → Build Desktop Apps**，选择对应合并提交的运行记录，在 **Artifacts** 中下载对应平台的 ZIP，产物保留 14 天。
 
 | 产物 | 内容 |
 | --- | --- |

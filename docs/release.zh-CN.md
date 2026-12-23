@@ -26,9 +26,22 @@ pnpm exec tauri build --ci --no-bundle --no-sign -- --locked
 - 以候选提交手动运行 Checks，或查看 main 对应提交结果。确认 Ubuntu、macOS、Windows 三个桌面编译任务实际通过。PR 检查通过不代表三平台均运行过。
 - 用临时仓库和隔离测试账号检查：旧笔记带自定义字段、中文、长整数及 CRLF；富文本/源码切换后保存、未保存时关闭、外部修改与草稿副本；侧栏折叠、键盘焦点和减少动画；本地服务地址变更、取消绑定、凭据库锁定及迁移失败恢复；同步首次预览、批量删除取消、回收站与冲突副本。禁止在日志或报告中放入凭据或笔记内容。
 
-## 手动构建桌面测试包
+## 合并到 build 构建桌面测试包
 
-1. 确认默认分支已包含 [build.yml](../.github/workflows/build.yml)。在 **Actions → Build Desktop Apps → Run workflow** 选择待测分支，运行后核对提交 SHA。推送、标签和 PR 均不会触发打包。
+日常开发和提交使用 `main`。需要打包时，由维护者手动合并 `main` 到 `build`。可以在 GitHub 合并以 `main` 为来源、`build` 为目标的 PR，也可以在干净的工作区执行以下命令。
+
+```bash
+git fetch origin
+git switch build
+git merge --ff-only origin/build
+git merge origin/main
+git push origin build
+git switch main
+```
+
+[打包工作流](../.github/workflows/build.yml) 监听远端 `build` 分支的更新。创建或删除分支、推送 `main`、推送标签和仅创建 PR 均不会打包。GitHub 将本地合并后推送和直接推送都视为分支更新，因此请勿直接向 `build` 提交改动。没有新提交时，重复推送不会打包。
+
+1. 打开 **Actions → Build Desktop Apps**，核对运行分支为 `build`，提交 SHA 与本次合并后的远端提交一致。
 2. 在运行摘要页的 **Artifacts** 下载各平台产物，保留期为 14 天。三个任务独立运行，某个平台失败时，仍可下载其他成功任务的产物。缺少任一必需格式或文件为空时，该平台不会上传。
 3. 解压下载的 ZIP，按下表核对内容。在隔离环境中用临时笔记仓库验证安装、启动和升级，记录系统版本、架构、提交 SHA 和结果。
 

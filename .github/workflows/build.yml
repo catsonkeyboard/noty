@@ -1,7 +1,8 @@
 name: Build Desktop Apps
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [build]
 
 permissions:
   contents: read
@@ -9,6 +10,7 @@ permissions:
 jobs:
   build:
     name: ${{ matrix.artifact }}
+    if: github.event.created == false && github.event.deleted == false
     strategy:
       fail-fast: false
       matrix:

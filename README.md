@@ -76,7 +76,9 @@ Produces a platform bundle (`.app`/`.dmg` on macOS) under `src-tauri/target/rele
 
 ### Download desktop test packages
 
-Once the workflow is on the default branch, open **Actions → Build Desktop Apps → Run workflow**, select a branch and start the build. This workflow runs only on request. Open the run summary and download the ZIP for your platform under **Artifacts** within 14 days.
+Commit changes to `main`. To package a test build, merge `main` into `build` and push the updated `build` branch, or merge a pull request targeting `build`. Only updates to the existing `build` branch trigger packaging. Avoid direct pushes to `build` because they also trigger a build.
+
+Open **Actions → Build Desktop Apps**, select the run for the merged commit and download the ZIP for your platform under **Artifacts** within 14 days.
 
 | Artifact | Contents |
 | --- | --- |

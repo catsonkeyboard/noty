@@ -1,5 +1,7 @@
 # Desktop Builds Implementation Plan
 
+> This plan records the initial implementation. The [current workflow](../../../.github/workflows/build.yml) now packages updates to the `build` branch after a maintainer merges from `main`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Provide manual downloadable test packages on three desktop platforms.
