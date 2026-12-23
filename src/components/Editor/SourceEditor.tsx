@@ -1,13 +1,17 @@
+import type { Ref } from "react";
+import { useSettingsStore } from "@/store/SettingsStore";
 import { useEditorStore } from "@/store/EditorStore";
 import { cn } from "@/lib/utils";
 
 type Props = {
+  ref: Ref<HTMLTextAreaElement>;
   wide: boolean;
   onChangeMarkdown: (markdown: string) => void;
 };
 
 /** Plain-markdown editing mode; shares the save pipeline with the rich editor. */
-const SourceEditor = ({ wide, onChangeMarkdown }: Props) => {
+const SourceEditor = ({ ref, wide, onChangeMarkdown }: Props) => {
+  const t = useSettingsStore((s) => s.t);
   const text = useEditorStore((s) => s.liveBody);
 
   return (
@@ -19,7 +23,9 @@ const SourceEditor = ({ wide, onChangeMarkdown }: Props) => {
         )}
         value={text}
         onChange={(e) => onChangeMarkdown(e.target.value)}
-        placeholder="Write some markdown…"
+        ref={ref}
+        aria-label={t.sourceHint}
+        placeholder={t.sourceHint}
         spellCheck={false}
         autoFocus
       />

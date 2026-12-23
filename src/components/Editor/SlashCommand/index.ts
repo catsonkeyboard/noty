@@ -15,7 +15,8 @@ function updatePosition(
   const virtualEl = { getBoundingClientRect: () => rect };
   computePosition(virtualEl, element, {
     placement: "bottom-start",
-    middleware: [offset(6), flip(), shift({ padding: 8 })],
+    strategy: "fixed",
+    middleware: [offset(6), flip(), shift({ padding: 8, crossAxis: true })],
   }).then(({ x, y }) => {
     Object.assign(element.style, { left: `${x}px`, top: `${y}px` });
   });
@@ -38,7 +39,8 @@ const suggestion: Omit<SuggestionOptions<CommandItem>, "editor"> = {
           editor: props.editor,
         });
         const el = renderer.element as HTMLElement;
-        el.style.position = "absolute";
+        el.style.position = "fixed";
+        el.style.zIndex = "50";
         document.body.appendChild(el);
         updatePosition(props.clientRect, el);
       },

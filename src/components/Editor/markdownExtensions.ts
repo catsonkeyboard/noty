@@ -1,3 +1,4 @@
+import { useSettingsStore } from "@/store/SettingsStore";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
@@ -13,7 +14,12 @@ export const markdownExtensions = () => [
   StarterKit.configure({ codeBlock: false }),
   CodeBlockLowlight.configure({ lowlight }),
   TaskList,
-  TaskItem.configure({ nested: true }),
+  TaskItem.configure({
+    nested: true,
+    a11y: {
+      checkboxLabel: (node) => useSettingsStore.getState().t.taskLabel.replace("{name}", node.textContent),
+    },
+  }),
   TableKit.configure({ table: { resizable: false } }),
   Image,
   Markdown,

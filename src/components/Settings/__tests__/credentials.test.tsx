@@ -75,6 +75,23 @@ describe("credential handling", () => {
     expect(container.textContent).toContain(en.credentialError);
     expect(container.textContent).toContain(en.davKeySetNotice);
   });
+  it.each([
+    [en.tabAi, [en.baseUrl, en.model]],
+    [en.tabSync, [en.serverUrl, en.username, en.remoteFolder]],
+  ] as const)("labels the %s fields and keeps Save outside the scroll area", async (tab, labels) => {
+    ipc.mockResolvedValue({ state: "missing", cleanup: false });
+    useUiStore.getState().setSettingsOpen(true);
+    await act(async () => root.render(<SettingsDialog />));
+    const button = (name: string) =>
+      [...container.querySelectorAll("button")].find((b) => b.textContent === name)!;
+    await act(async () => button(tab).click());
+    const fields = [...container.querySelectorAll<HTMLInputElement>("fieldset input:not([type])")];
+    expect(fields.map((input) => input.labels?.[0]?.textContent)).toEqual(labels);
+    const scroller = container.querySelector("fieldset")!.parentElement!;
+    expect(scroller.contains(button(en.saveSettings))).toBe(false);
+    act(() => useUiStore.getState().setSettingsOpen(false));
+  });
+
   it("does not publish an edited destination or password when closing the dialog", async () => {
     ipc.mockResolvedValue({ state: "missing", cleanup: false });
     useSettingsStore.setState({ webdavUrl: "https://original.test" });

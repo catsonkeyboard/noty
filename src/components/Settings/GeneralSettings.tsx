@@ -23,10 +23,11 @@ export default function GeneralSettings() {
       </div>
       <div className="flex flex-col gap-1.5">
         <label className="text-sm font-medium">{t.themeLabel}</label>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {(["light", "dark", "system"] as Theme[]).map((th) => (
             <Button
               key={th}
+              aria-pressed={theme === th}
               variant={theme === th ? "default" : "outline"}
               size="sm"
               className="capitalize shrink-0"
@@ -39,10 +40,11 @@ export default function GeneralSettings() {
       </div>
       <div className="flex flex-col gap-1.5">
         <label className="text-sm font-medium">{t.languageLabel}</label>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {(["en", "zh-CN"] as Language[]).map((lang) => (
             <Button
               key={lang}
+              aria-pressed={language === lang}
               variant={language === lang ? "default" : "outline"}
               size="sm"
               className="shrink-0"

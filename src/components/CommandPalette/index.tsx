@@ -1,3 +1,4 @@
+import { Modal } from "@/components/ui/Modal";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CommandIcon, FileTextIcon } from "lucide-react";
 import { buildCommands, titleWithShortcut, type Command } from "@/lib/commands";
@@ -125,24 +126,21 @@ const CommandPalette = () => {
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-24"
-      onClick={() => setOpen(false)}
-    >
+    <Modal listDialog label={t.cmdPalette} onDismiss={() => setOpen(false)}>
       <div
-        className="w-[560px] max-w-[90vw] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-warm"
-        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-full w-[560px] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-warm"
       >
         <div className="flex items-center gap-2 border-b border-border px-3">
           <CommandIcon size={16} className="text-muted-foreground" />
           <input
             ref={inputRef}
             className="h-11 w-full bg-transparent text-sm outline-none"
+            aria-label={t.cmdPalette}
             placeholder={t.palettePlaceholder}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setOpen(false);
+              if (e.nativeEvent.isComposing || !items.length) return;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setSelected((s) => Math.min(s + 1, items.length - 1));
@@ -168,7 +166,7 @@ const CommandPalette = () => {
                 i === selected && "bg-accent/15",
                 item.kind === "command" && item.disabled && "opacity-40",
               )}
-              onMouseEnter={() => setSelected(i)}
+              onMouseMove={() => setSelected(i)}
               onClick={() => void execute(item)}
             >
               {item.kind === "command" && item.cmd.icon ? (
@@ -202,7 +200,7 @@ const CommandPalette = () => {
           )}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 

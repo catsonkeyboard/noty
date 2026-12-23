@@ -23,8 +23,9 @@ export default function SyncSettings({ dav, setWebdav, davPassword }: Props) {
   return (
     <>
       <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium">{t.serverUrl}</label>
+        <label htmlFor="settings-serverUrl" className="text-sm font-medium">{t.serverUrl}</label>
         <input
+          id="settings-serverUrl"
           className={inputCls}
           value={webdavUrl}
           onChange={(e) => setWebdav({ webdavUrl: e.target.value })}
@@ -33,9 +34,10 @@ export default function SyncSettings({ dav, setWebdav, davPassword }: Props) {
         />
       </div>
       <div className="flex gap-3">
-        <div className="flex flex-1 flex-col gap-1.5">
-          <label className="text-sm font-medium">{t.username}</label>
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <label htmlFor="settings-username" className="text-sm font-medium">{t.username}</label>
           <input
+            id="settings-username"
             className={inputCls}
             value={webdavUsername}
             onChange={(e) => setWebdav({ webdavUsername: e.target.value })}
@@ -43,9 +45,10 @@ export default function SyncSettings({ dav, setWebdav, davPassword }: Props) {
             spellCheck={false}
           />
         </div>
-        <div className="flex flex-1 flex-col gap-1.5">
-          <label className="text-sm font-medium">{t.remoteFolder}</label>
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <label htmlFor="settings-remoteFolder" className="text-sm font-medium">{t.remoteFolder}</label>
           <input
+            id="settings-remoteFolder"
             className={inputCls}
             value={webdavRemoteDir}
             onChange={(e) => setWebdav({ webdavRemoteDir: e.target.value })}
@@ -58,7 +61,7 @@ export default function SyncSettings({ dav, setWebdav, davPassword }: Props) {
         <CredentialField field={davPassword} />
         <p className="text-xs text-muted-foreground">{t.davJianguoyunHint}</p>
       </div>
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4">
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"

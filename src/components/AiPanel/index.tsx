@@ -1,3 +1,4 @@
+import { Modal } from "@/components/ui/Modal";
 import { useEffect, useRef, useState } from "react";
 import { SparklesIcon, XIcon } from "lucide-react";
 import { useUiStore } from "@/store/UiStore";
@@ -93,23 +94,20 @@ const AiPanel = () => {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-24"
-      onClick={close}
-    >
+    <Modal label={mode === "ask" ? t.askAi : t.summarizeNote} onDismiss={() => close()}>
       <div
-        className="flex w-[560px] max-w-[90vw] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") close();
-        }}
+        className="flex max-h-full w-[560px] max-w-full flex-col overflow-y-auto rounded-xl border border-border bg-popover text-popover-foreground shadow-lg"
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
           <span className="flex items-center gap-2 text-sm font-semibold">
             <SparklesIcon size={15} className="text-muted-foreground" />
             {mode === "ask" ? t.askAi : t.summarizeNote}
           </span>
-          <button className="grid h-6 w-6 place-items-center rounded hover:bg-accent" onClick={close}>
+          <button
+            aria-label={t.closeEsc}
+            className="grid h-6 w-6 place-items-center rounded hover:bg-accent hover:text-accent-foreground"
+            onClick={close}
+          >
             <XIcon size={14} />
           </button>
         </div>
@@ -135,13 +133,14 @@ const AiPanel = () => {
               <div className="border-b border-border p-3">
                 <textarea
                   autoFocus
+                  aria-label={t.askAi}
                   rows={3}
                   className="w-full resize-none rounded-md bg-muted/50 p-2 text-sm outline-none"
                   placeholder={t.aiPromptPlaceholder}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
+                    if (!e.nativeEvent.isComposing && e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
                       submit();
                     }
@@ -181,7 +180,7 @@ const AiPanel = () => {
           </>
         )}
       </div>
-    </div>
+    </Modal>
   );
 };
 

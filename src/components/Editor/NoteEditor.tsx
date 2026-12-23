@@ -34,7 +34,7 @@ const NoteEditor = ({ body, loadCounter, wide, onChangeMarkdown }: Props) => {
   const editor = useEditor({
     extensions: [
       ...markdownExtensions(),
-      Placeholder.configure({ placeholder: "Type / for commands…" }),
+      Placeholder.configure({ placeholder: () => useSettingsStore.getState().t.richHint }),
       SlashCommand,
     ],
     content: body,

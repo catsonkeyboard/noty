@@ -45,14 +45,14 @@ const t = () => settings().t;
 const newNote = async () => {
   const v = vaultPath();
   if (!v) return;
-  const path = await vault().createNote(v, "Untitled");
+  const path = await vault().createNote(v, t().untitled);
   if (path) ed().openNote(path);
 };
 
 const newFolder = async () => {
   const v = vaultPath();
   if (!v) return;
-  await vault().createFolder(v, "New Folder");
+  await vault().createFolder(v, t().newFolder);
 };
 
 const isEditorFocused = () => {

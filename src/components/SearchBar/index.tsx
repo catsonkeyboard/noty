@@ -1,3 +1,5 @@
+import { useSelectedRow } from "@/hooks/useSelectedRow";
+import { Modal } from "@/components/ui/Modal";
 import { useEffect, useRef, useState } from "react";
 import { SearchIcon } from "lucide-react";
 import { vaultApi } from "@/lib/tauri";
@@ -39,6 +41,7 @@ const SearchBar = () => {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [selected, setSelected] = useState(0);
+  const selectedRow = useSelectedRow(selected, hits);
   const inputRef = useRef<HTMLInputElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -55,8 +58,10 @@ const SearchBar = () => {
   useEffect(() => {
     if (!open || !vaultPath) return;
     if (timer.current) clearTimeout(timer.current);
+    setHits([]);
+    setSelected(0);
+    setFailed(false);
     if (!query.trim()) {
-      setHits([]);
       return;
     }
     let cancelled = false;
@@ -90,24 +95,25 @@ const SearchBar = () => {
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-24"
-      onClick={() => setOpen(false)}
-    >
+    <Modal listDialog label={t.searchNotes} onDismiss={() => setOpen(false)}>
       <div
-        className="w-[560px] max-w-[90vw] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-warm"
-        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-full w-[560px] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-warm"
       >
         <div className="flex items-center gap-2 border-b border-border px-3">
           <SearchIcon size={16} className="text-muted-foreground" />
           <input
             ref={inputRef}
             className="h-11 w-full bg-transparent text-sm outline-none"
+            role="combobox"
+            aria-controls="search-results"
+            aria-expanded={hits.length > 0}
+            aria-activedescendant={hits[selected] ? "search-hit-" + selected : undefined}
+            aria-label={t.searchNotes}
             placeholder={t.searchPlaceholder}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setOpen(false);
+              if (e.nativeEvent.isComposing || !hits.length) return;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setSelected((s) => Math.min(s + 1, hits.length - 1));
@@ -120,7 +126,7 @@ const SearchBar = () => {
             }}
           />
         </div>
-        <div className="max-h-[50vh] overflow-y-auto p-1">
+        <div id="search-results" role="listbox" aria-label={t.searchNotes} className="max-h-[50vh] overflow-y-auto p-1">
           {(degraded || failed) && (
             <p role="status" className="p-2 text-xs text-muted-foreground">
               {failed ? t.indexFailed : t.watchFallback}
@@ -128,19 +134,24 @@ const SearchBar = () => {
           )}
           {hits.map((hit, i) => (
             <button
+              role="option"
+              aria-selected={i === selected}
+              id={"search-hit-" + i}
+              tabIndex={-1}
+              ref={i === selected ? selectedRow : undefined}
               key={`${hit.path}:${hit.line_number}:${i}`}
               className={cn(
                 "flex w-full flex-col gap-0.5 rounded-md px-3 py-2 text-left",
                 i === selected && "bg-accent text-accent-foreground",
               )}
-              onMouseEnter={() => setSelected(i)}
+              onMouseMove={() => setSelected(i)}
               onClick={() => openHit(hit)}
             >
-              <span className="truncate text-xs text-muted-foreground">
+              <span className={cn("max-w-full truncate text-xs", i !== selected && "text-muted-foreground")}>
                 {vaultRelativePath(hit.path, vaultPath)}
                 {hit.line_number > 0 && `:${hit.line_number}`}
               </span>
-              <span className="truncate text-sm">
+              <span className="max-w-full truncate text-sm">
                 <Snippet text={hit.snippet} query={query} />
               </span>
             </button>
@@ -152,7 +163,7 @@ const SearchBar = () => {
           )}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 

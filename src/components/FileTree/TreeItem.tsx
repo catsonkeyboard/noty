@@ -74,8 +74,38 @@ const TreeItem = ({ node, depth }: Props) => {
     else openNote(node.path, { newTab: e.metaKey || e.ctrlKey });
   };
 
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (editing || event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      if (node.is_dir) toggleDir(node.path);
+      else void openNote(node.path, { newTab: event.metaKey || event.ctrlKey });
+      return;
+    }
+    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const tree = event.currentTarget.closest('[role="tree"]');
+    if (!tree) return;
+    const rows = Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"]'));
+    const i = rows.indexOf(event.currentTarget);
+    switch (event.key) {
+      case "ArrowDown": rows[i + 1]?.focus(); break;
+      case "ArrowUp": rows[i - 1]?.focus(); break;
+      case "Home": rows[0]?.focus(); break;
+      case "End": rows.at(-1)?.focus(); break;
+      case "ArrowRight":
+        if (node.is_dir && !expanded) toggleDir(node.path);
+        else if (rows[i + 1]?.getAttribute("aria-level") === String(depth + 2)) rows[i + 1].focus();
+        break;
+      case "ArrowLeft":
+        if (node.is_dir && expanded) toggleDir(node.path);
+        else rows.slice(0, i).findLast((row) => row.getAttribute("aria-level") === String(depth))?.focus();
+        break;
+    }
+  };
+
   const onNewNote = async () => {
-    const path = await createNote(node.path, "Untitled");
+    const path = await createNote(node.path, t.untitled);
     if (path) openNote(path, { newTab: true });
   };
 
@@ -94,6 +124,13 @@ const TreeItem = ({ node, depth }: Props) => {
         <ContextMenuTrigger>
           <div
             ref={itemRef}
+            role="treeitem"
+            tabIndex={-1}
+            aria-level={depth + 1}
+            aria-expanded={node.is_dir ? expanded : undefined}
+            aria-selected={node.path === activePath}
+            title={displayName}
+            onKeyDown={onKeyDown}
             draggable={!editing}
             onDragStart={(e) => {
               e.dataTransfer.setData("noty/path", node.path);
@@ -113,7 +150,7 @@ const TreeItem = ({ node, depth }: Props) => {
             onClick={onClick}
             className={cn(
               "flex items-center gap-1.5 rounded-md px-2 py-1 text-sm cursor-pointer select-none",
-              "hover:bg-accent hover:text-accent-foreground",
+              "hover:bg-accent hover:text-accent-foreground hover:[&_svg]:text-accent-foreground",
               activePath === node.path && "bg-muted",
               dragOver && "bg-accent ring-1 ring-ring",
               revealed && "bg-accent/15"
@@ -138,17 +175,19 @@ const TreeItem = ({ node, depth }: Props) => {
             {editing ? (
               <input
                 ref={inputRef}
+                aria-label={t.rename}
                 defaultValue={displayName}
                 className="w-full bg-transparent outline-none ring-1 ring-ring rounded px-1"
                 onClick={(e) => e.stopPropagation()}
                 onBlur={submitRename}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
                   if (e.key === "Enter") submitRename();
                   if (e.key === "Escape") setEditing(false);
                 }}
               />
             ) : (
-              <span className="truncate">{displayName}</span>
+              <span className="min-w-0 truncate">{displayName}</span>
             )}
           </div>
         </ContextMenuTrigger>
@@ -156,7 +195,7 @@ const TreeItem = ({ node, depth }: Props) => {
           {node.is_dir && (
             <>
               <ContextMenuItem onClick={onNewNote}>{t.newNote}</ContextMenuItem>
-              <ContextMenuItem onClick={() => createFolder(node.path, "New Folder")}>
+              <ContextMenuItem onClick={() => createFolder(node.path, t.newFolder)}>
                 {t.newFolder}
               </ContextMenuItem>
               <ContextMenuSeparator />

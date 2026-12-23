@@ -21,8 +21,9 @@ export default function AiSettings({ llmBaseUrl, llmModel, setLlmBaseUrl, setLlm
   return (
     <>
       <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium">{t.baseUrl}</label>
+        <label htmlFor="settings-baseUrl" className="text-sm font-medium">{t.baseUrl}</label>
         <input
+          id="settings-baseUrl"
           className={inputCls}
           value={llmBaseUrl}
           onChange={(e) => setLlmBaseUrl(e.target.value)}
@@ -32,9 +33,10 @@ export default function AiSettings({ llmBaseUrl, llmModel, setLlmBaseUrl, setLlm
         <p className="text-xs text-muted-foreground">{t.baseUrlHint}</p>
       </div>
       <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium">{t.model}</label>
+        <label htmlFor="settings-model" className="text-sm font-medium">{t.model}</label>
         <div className="flex items-center gap-2">
           <input
+            id="settings-model"
             className={cn(inputCls, "flex-1")}
             value={llmModel}
             onChange={(e) => setLlmModel(e.target.value)}
@@ -48,7 +50,7 @@ export default function AiSettings({ llmBaseUrl, llmModel, setLlmBaseUrl, setLlm
             className="shrink-0"
             onClick={refreshModels}
             disabled={loadingModels}
-            title="Fetch model list from the endpoint"
+            title={t.fetchModels}
           >
             <RefreshCwIcon size={14} className={loadingModels ? "animate-spin" : ""} />
           </Button>

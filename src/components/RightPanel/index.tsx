@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import dayjs from "dayjs";
 import { useUiStore } from "@/store/UiStore";
 import { useEditorStore } from "@/store/EditorStore";
@@ -6,52 +6,32 @@ import { useSettingsStore } from "@/store/SettingsStore";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { vaultRelativePath } from "@/lib/vaultPaths";
+import { sourceHeadings, revealSourceHeading, type Heading } from "@/components/Editor/sourceHeadings";
 
-type Heading = { level: number; text: string; pos: number | null };
+type Props = { sourceRef: RefObject<HTMLTextAreaElement | null> };
 
-/** Headings from the live Tiptap doc (rich mode) or parsed markdown (source mode). */
-const useHeadings = (): Heading[] => {
-  const editor = useEditorStore((s) => s.editor);
-  const activePath = useEditorStore((s) => s.activePath);
-  const loadCounter = useEditorStore((s) => s.loadCounter);
-  const liveBody = useEditorStore((s) => s.outlineBody);
-  const [headings, setHeadings] = useState<Heading[]>([]);
-
-  useEffect(() => {
-    if (!editor) return;
-    const update = () => {
-      const found: Heading[] = [];
-      editor.state.doc.descendants((node, pos) => {
-        if (node.type.name === "heading") {
-          found.push({ level: node.attrs.level, text: node.textContent, pos });
-        }
-      });
-      setHeadings(found);
-    };
-    update();
-  }, [editor, activePath, loadCounter, liveBody]);
-
-  // source mode: no editor instance, parse the markdown text
-  useEffect(() => {
-    if (editor) return;
-    const found: Heading[] = [];
-    let inCodeBlock = false;
-    for (const line of liveBody.split("\n")) {
-      if (line.startsWith("```")) inCodeBlock = !inCodeBlock;
-      if (inCodeBlock) continue;
-      const m = line.match(/^(#{1,6})\s+(.+)$/);
-      if (m) found.push({ level: m[1].length, text: m[2].trim(), pos: null });
-    }
-    setHeadings(found);
-  }, [editor, liveBody]);
-
-  return headings;
-};
-
-const Outline = () => {
+const Outline = ({ sourceRef }: Props) => {
   const editor = useEditorStore((s) => s.editor);
   const t = useSettingsStore((s) => s.t);
-  const headings = useHeadings();
+  const source = useUiStore((s) => s.viewMode === "source");
+  const text = useEditorStore((s) => s.outlineBody);
+  const loadCounter = useEditorStore((s) => s.loadCounter);
+  const [headings, setHeadings] = useState<Heading[]>([]);
+
+  // NoteEditor swaps documents in an effect. Read its new document after that swap.
+  useEffect(() => {
+    if (source) {
+      setHeadings(sourceHeadings(text));
+      return;
+    }
+    const result: Heading[] = [];
+    editor?.state.doc.descendants((node, pos) => {
+      if (node.type.name === "heading") {
+        result.push({ level: node.attrs.level, text: node.textContent, pos });
+      }
+    });
+    setHeadings(result);
+  }, [editor, text, source, loadCounter]);
 
   if (headings.length === 0) {
     return <p className="p-4 text-xs text-muted-foreground">{t.noHeadings}</p>;
@@ -66,7 +46,9 @@ const Outline = () => {
           style={{ paddingLeft: `${8 + (h.level - 1) * 12}px` }}
           title={h.text}
           onClick={() => {
-            if (editor && h.pos !== null) {
+            if (source && sourceRef.current) {
+              revealSourceHeading(sourceRef.current, h.pos);
+            } else if (editor) {
               editor
                 .chain()
                 .focus()
@@ -129,7 +111,7 @@ const Properties = () => {
   );
 };
 
-const RightPanel = () => {
+const RightPanel = ({ sourceRef }: Props) => {
   const rightPanel = useUiStore((s) => s.rightPanel);
   const activePath = useEditorStore((s) => s.activePath);
   const t = useSettingsStore((s) => s.t);
@@ -137,12 +119,12 @@ const RightPanel = () => {
   if (!rightPanel || !activePath) return null;
 
   return (
-    <aside className={cn("h-full w-60 shrink-0 border-l border-border", "flex flex-col")}>
+    <aside className={cn("h-full w-60 max-w-[45%] shrink-0 border-l border-border", "flex flex-col")}>
       <div className="border-b border-border px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         {rightPanel === "outline" ? t.outlineTitle : t.propertiesTitle}
       </div>
       <ScrollArea className="min-h-0 flex-1">
-        {rightPanel === "outline" ? <Outline /> : <Properties />}
+        {rightPanel === "outline" ? <Outline sourceRef={sourceRef} /> : <Properties />}
       </ScrollArea>
     </aside>
   );

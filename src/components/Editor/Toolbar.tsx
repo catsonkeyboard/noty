@@ -29,6 +29,7 @@ const ToolButton = ({
       "grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground",
       active && "bg-accent text-accent-foreground"
     )}
+    aria-pressed={active}
     title={title}
     onClick={onClick}
   >
@@ -37,6 +38,7 @@ const ToolButton = ({
 );
 
 const Toolbar = () => {
+  const t = useSettingsStore((s) => s.t);
   const viewMode = useUiStore((s) => s.viewMode);
   const rightPanel = useUiStore((s) => s.rightPanel);
   const toggleRightPanel = useUiStore((s) => s.toggleRightPanel);
@@ -46,14 +48,14 @@ const Toolbar = () => {
   const saveStatus = useEditorStore((s) => s.saveStatus);
 
   return (
-    <div className="flex shrink-0 items-center gap-1">
-      <span className="mr-1 w-16 text-right text-xs text-muted-foreground">
-        {saveStatus === "saving" && "Saving…"}
-        {saveStatus === "saved" && "Saved"}
-        {saveStatus === "error" && "Save failed"}
+    <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+      <span role="status" className="mr-1 text-right text-xs text-muted-foreground">
+        {saveStatus === "saving" && t.statusSaving}
+        {saveStatus === "saved" && t.statusSaved}
+        {saveStatus === "error" && t.statusError}
       </span>
       <ToolButton
-        title={editorWidth === "normal" ? "Wide layout" : "Normal layout"}
+        title={editorWidth === "normal" ? t.wideLayout : t.normalLayout}
         active={editorWidth === "wide"}
         onClick={() => setEditorWidth(editorWidth === "normal" ? "wide" : "normal")}
       >
@@ -80,7 +82,7 @@ const Toolbar = () => {
       >
         <InfoIcon size={15} />
       </ToolButton>
-      <ToolButton title="Summarize note with AI" onClick={() => setAiPanel("summarize")}>
+      <ToolButton title={t.summarizeNote} onClick={() => setAiPanel("summarize")}>
         <SparklesIcon size={15} />
       </ToolButton>
     </div>

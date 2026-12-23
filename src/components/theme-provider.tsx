@@ -4,6 +4,11 @@ import { useSettingsStore, type Theme } from "@/store/SettingsStore"
 /** Applies the theme from SettingsStore to <html> and follows system changes. */
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const theme = useSettingsStore((s) => s.theme)
+  const language = useSettingsStore((s) => s.language)
+
+  useEffect(() => {
+    document.documentElement.lang = language
+  }, [language])
 
   useEffect(() => {
     const root = window.document.documentElement

@@ -1,3 +1,4 @@
+import { Modal } from "@/components/ui/Modal";
 import { useState } from "react";
 import { XIcon } from "lucide-react";
 import { useUiStore } from "@/store/UiStore";
@@ -54,28 +55,26 @@ const SettingsContent = () => {
     );
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-24"
-      onClick={() => setOpen(false)}
-    >
+    <Modal label={t.settingsTitle} onDismiss={() => setOpen(false)}>
       <div
-        className="flex min-h-[320px] w-[560px] max-w-[90vw] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg"
-        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-full w-[560px] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg"
       >
-        <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+        <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2.5">
           <span className="text-sm font-semibold">{t.settingsTitle}</span>
           <button
-            className="grid h-6 w-6 place-items-center rounded hover:bg-accent"
+            aria-label={t.closeEsc}
+            className="grid h-6 w-6 place-items-center rounded hover:bg-accent hover:text-accent-foreground"
             onClick={() => setOpen(false)}
           >
             <XIcon size={14} />
           </button>
         </div>
 
-        <div className="flex gap-1 border-b border-border px-3 pt-2">
+        <div className="flex shrink-0 gap-1 border-b border-border px-3 pt-2">
           {(["general", "ai", "sync"] as Tab[]).map((tabKey) => (
             <button
               key={tabKey}
+              aria-pressed={tab === tabKey}
               className={cn(
                 "rounded-t-md px-3 py-1.5 text-sm capitalize",
                 tab === tabKey
@@ -93,48 +92,50 @@ const SettingsContent = () => {
           ))}
         </div>
 
-        <fieldset
-          disabled={saving || field.busy}
-          className="flex flex-col gap-5 p-5 max-h-[65vh] overflow-auto"
-          onChange={clear}
-        >
-          {tab === "general" && <GeneralSettings />}
-          {tab === "ai" && (
-            <AiSettings {...{ llmBaseUrl, llmModel, setLlmBaseUrl, setLlmModel, apiKey }} />
-          )}
-          {tab === "sync" && (
-            <SyncSettings
-              dav={dav}
-              setWebdav={(patch) => updateDav((prev) => ({ ...prev, ...patch }))}
-              davPassword={davPassword}
-            />
-          )}
-          {tab !== "general" && (
-            <div className="flex items-center justify-end gap-2 border-t pt-3">
-              {error && (
-                <p role="alert" className="text-xs text-destructive">
-                  {error}
-                </p>
-              )}
-              {saved && <span className="text-xs">{t.saveSuccess}</span>}
-              <Button
-                size="sm"
-                onClick={handleSave}
-                disabled={
-                  saving ||
-                  field.busy ||
-                  (field.editing && !field.value) ||
-                  field.status === "checking" ||
-                  field.status === "unavailable"
-                }
-              >
-                {saving ? t.saving : t.saveSettings}
-              </Button>
-            </div>
-          )}
-        </fieldset>
+        <div className="min-h-0 overflow-y-auto">
+          <fieldset
+            disabled={saving || field.busy}
+            className="flex min-w-0 flex-col gap-5 p-5"
+            onChange={clear}
+          >
+            {tab === "general" && <GeneralSettings />}
+            {tab === "ai" && (
+              <AiSettings {...{ llmBaseUrl, llmModel, setLlmBaseUrl, setLlmModel, apiKey }} />
+            )}
+            {tab === "sync" && (
+              <SyncSettings
+                dav={dav}
+                setWebdav={(patch) => updateDav((prev) => ({ ...prev, ...patch }))}
+                davPassword={davPassword}
+              />
+            )}
+          </fieldset>
+        </div>
+        {tab !== "general" && (
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t px-5 py-3">
+            {error && (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            )}
+            {saved && <span className="text-xs">{t.saveSuccess}</span>}
+            <Button
+              size="sm"
+              onClick={handleSave}
+              disabled={
+                saving ||
+                field.busy ||
+                (field.editing && !field.value) ||
+                field.status === "checking" ||
+                field.status === "unavailable"
+              }
+            >
+              {saving ? t.saving : t.saveSettings}
+            </Button>
+          </div>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 };
 

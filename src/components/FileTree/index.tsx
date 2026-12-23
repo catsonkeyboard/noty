@@ -30,7 +30,7 @@ const FileTree = () => {
   const vaultName = pathName(vaultPath) || t.breadcrumbRoot;
 
   const onNewNote = async () => {
-    const path = await createNote(vaultPath, "Untitled");
+    const path = await createNote(vaultPath, t.untitled);
     if (path) openNote(path, { newTab: true });
   };
 
@@ -70,8 +70,8 @@ const FileTree = () => {
             </button>
             <button
               className="grid h-7 w-7 place-items-center rounded-md hover:bg-accent hover:text-accent-foreground"
-              title="New folder"
-              onClick={() => createFolder(vaultPath, "New Folder")}
+              title={t.newFolder}
+              onClick={() => createFolder(vaultPath, t.newFolder)}
             >
               <FolderPlusIcon size={15} />
             </button>
@@ -80,6 +80,7 @@ const FileTree = () => {
         <div className="px-3 pb-1">
           <input
             className="h-7 w-full rounded-md border border-input bg-background px-2 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
+            aria-label={t.filterFilesPlaceholder}
             placeholder={t.filterFilesPlaceholder}
             value={filter}
             onChange={(e) => applyFilter(e.target.value)}
@@ -91,8 +92,23 @@ const FileTree = () => {
         {error && (
           <div className="mx-3 my-1 rounded bg-destructive/10 p-2 text-xs text-destructive">{error}</div>
         )}
-        <ScrollArea className="min-h-0 flex-1">
+        <ScrollArea className="noty-tree min-h-0 flex-1">
           <div
+            role="tree"
+            aria-label={vaultName}
+            tabIndex={shown.length ? 0 : -1}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.tabIndex = 0;
+            }}
+            onFocus={(e) => {
+              // Once inside, Shift+Tab must leave the tree rather than re-enter it.
+              const tree = e.currentTarget;
+              tree.tabIndex = -1;
+              if (e.target !== tree) return;
+              const item = tree.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]')
+                ?? tree.querySelector<HTMLElement>('[role="treeitem"]');
+              item?.focus();
+            }}
             className="px-2 pb-4 min-h-full"
             onDragOver={(e) => e.preventDefault()}
             onDrop={onRootDrop}

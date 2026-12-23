@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { NotebookPenIcon, XIcon } from "lucide-react";
 import { formatShortcut } from "@/lib/hotkeys";
 import { useEditorStore } from "@/store/EditorStore";
@@ -16,6 +16,7 @@ import Toolbar from "./Toolbar";
 const NoteEditor = lazy(() => import("./NoteEditor"));
 
 const EditorArea = () => {
+  const sourceRef = useRef<HTMLTextAreaElement>(null);
   const conflict = useEditorStore((s) => s.conflict);
   const recovering = useEditorStore((s) => s.recovering);
   const recoveryFailed = useEditorStore((s) => s.recoveryFailed);
@@ -36,7 +37,8 @@ const EditorArea = () => {
   useEffect(() => {
     if (activePath || emptyHintDismissed) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") dismissEmptyHint();
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      if (!document.querySelector("dialog[open], [role=alertdialog]")) dismissEmptyHint();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -79,8 +81,8 @@ const EditorArea = () => {
         </div>
       )}
       {activePath ? (
-        <>
-          <div className="flex items-center justify-between gap-4 px-6 pt-2 pb-1">
+        <div id="note-panel" role="tabpanel" aria-labelledby="active-note-tab" className="flex min-h-0 flex-1 flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-6 pt-2 pb-1">
             <Breadcrumb path={activePath} onRename={onRenameTitle} />
             <Toolbar />
           </div>
@@ -97,15 +99,16 @@ const EditorArea = () => {
                 </Suspense>
               ) : (
                 <SourceEditor
+                  ref={sourceRef}
                   key={`${activePath}:${loadCounter}:source`}
                   wide={wide}
                   onChangeMarkdown={onChangeMarkdown}
                 />
               )}
             </div>
-            <RightPanel />
+            <RightPanel sourceRef={sourceRef} />
           </div>
-        </>
+        </div>
       ) : emptyHintDismissed ? (
         <div className="flex h-full w-full items-center justify-center text-sm text-muted-foreground">
           {formatShortcut("mod+n")} {t.newNote} · {formatShortcut("mod+k")} {t.cmdSearch} ·{" "}

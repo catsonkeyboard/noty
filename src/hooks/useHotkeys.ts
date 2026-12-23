@@ -15,10 +15,16 @@ export function useHotkeys() {
     const onKey = async (e: KeyboardEvent) => {
       const ui = useUiStore.getState();
       const t = useSettingsStore.getState().t;
-      const overlayOpen =
-        ui.searchOpen || ui.paletteOpen || ui.settingsOpen || ui.aiPanel !== null;
+      if (e.isComposing || e.defaultPrevented || !(e.metaKey || e.ctrlKey)) return;
       const isToggle = eventMatches(e, "mod+k") || eventMatches(e, "mod+p");
-      if (overlayOpen && !isToggle) return;
+      const listOpen = ui.searchOpen || ui.paletteOpen;
+      const modalOpen = ui.settingsOpen || ui.aiPanel ||
+        document.querySelector("dialog[open]:not([data-list-dialog]), [role=alertdialog]");
+      if (modalOpen) {
+        if (isToggle) e.preventDefault();
+        return;
+      }
+      if (listOpen && !isToggle) return;
 
       for (const cmd of buildCommands()) {
         if (cmd.when && !cmd.when()) continue;

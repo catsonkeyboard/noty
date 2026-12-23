@@ -27,20 +27,20 @@ const SyncIndicator = () => {
     status === "error"
       ? `${t.syncFailedLabel}: ${errorMessage(lastError, t, "syncFailedLabel")}`
       : status === "syncing" && progress
-        ? `Syncing ${progress.current}/${progress.total}`
+        ? `${t.statusSyncing} ${progress.current}/${progress.total}`
         : paused
           ? t.manualRequired
           : lastSkippedDeletes > 0 || skipped.length
             ? `${t.syncSkipped} (${lastSkippedDeletes + skipped.length})\n${skipped.join("\n")}`
             : lastConflicts.length > 0
-              ? `Synced with ${lastConflicts.length} conflict cop${lastConflicts.length === 1 ? "y" : "ies"}:\n${lastConflicts.join("\n")}`
+              ? `${t.syncCopies} (${lastConflicts.length})\n${lastConflicts.join("\n")}`
               : lastSyncAt
-                ? `Last synced ${dayjs(lastSyncAt).format("HH:mm")}\nClick to sync`
-                : "Click to sync";
+                ? `${t.lastSync} ${dayjs(lastSyncAt).format("HH:mm")}\n${t.clickSync}`
+                : t.clickSync;
 
   return (
     <button
-      className="flex items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-accent hover:text-accent-foreground"
+      className="flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-accent hover:text-accent-foreground"
       title={title}
       onClick={() => void syncNow()}
       disabled={status === "syncing"}
@@ -87,24 +87,26 @@ const StatusBar = () => {
   return (
     <footer className="relative flex h-6 w-full shrink-0 items-center justify-between border-t border-border bg-background px-3 text-xs text-muted-foreground select-none">
       {toast && (
-        <span className="absolute left-1/2 -translate-x-1/2 truncate text-destructive">{toast}</span>
+        <span role="status" className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 max-w-[90%] -translate-x-1/2 rounded-md border bg-popover px-3 py-2 text-center break-words text-destructive shadow-warm">
+          {toast}
+        </span>
       )}
-      <div className="flex items-center gap-1">
+      <div className="flex min-w-0 items-center gap-1">
         <button
-          className="flex items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-accent hover:text-accent-foreground"
-          title={`${vaultName}\nClick to switch vault`}
+          className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-accent hover:text-accent-foreground"
+          title={`${vaultName}\n${t.switchVault}`}
           onClick={switchVault}
         >
-          <FolderIcon size={12} />
-          {vaultName}
+          <FolderIcon size={12} className="shrink-0" />
+          <span className="truncate">{vaultName}</span>
         </button>
         <SyncIndicator />
       </div>
       {activePath && (
-        <div className="flex items-center gap-4">
+        <div className="ml-2 flex shrink-0 items-center gap-4">
           <span>{t.wordsCount.replace("{count}", String(words))}</span>
           {frontmatter?.updated && (
-            <span title={`Created ${dayjs(frontmatter.created).format("YYYY-MM-DD HH:mm")}`}>
+            <span title={`${t.propCreated} ${dayjs(frontmatter.created).format("YYYY-MM-DD HH:mm")}`}>
               {dayjs(frontmatter.updated).format("YYYY-MM-DD HH:mm")}
             </span>
           )}
