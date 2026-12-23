@@ -40,6 +40,11 @@ const NoteEditor = ({ body, loadCounter, wide, onChangeMarkdown }: Props) => {
     content: body,
     contentType: "markdown",
     autofocus: true,
+    onMount: ({ editor }) => {
+      // Let TrailingNode prepare its editable last paragraph before autofocus.
+      // This transaction belongs to loading, never to the user's edits or undo stack.
+      editor.view.dispatch(editor.state.tr.setMeta("preventUpdate", true).setMeta("addToHistory", false));
+    },
     onUpdate: ({ editor }) => {
       // Capture immutable ProseMirror state, not the mutable editor instance.
       const doc = editor.state.doc;
