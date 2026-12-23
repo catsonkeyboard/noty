@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { SearchIcon } from "lucide-react";
 import { vaultApi } from "@/lib/tauri";
 import type { SearchHit } from "@/types/vault";
+import { useVaultStore } from "@/store/VaultStore";
 import { useUiStore } from "@/store/UiStore";
 import { useSettingsStore } from "@/store/SettingsStore";
 import { useEditorStore } from "@/store/EditorStore";
@@ -25,6 +26,9 @@ const Snippet = ({ text, query }: { text: string; query: string }) => {
 };
 
 const SearchBar = () => {
+  const revision = useVaultStore((s) => s.indexRevision);
+  const degraded = useVaultStore((s) => s.watchDegraded);
+  const [failed, setFailed] = useState(false);
   const open = useUiStore((s) => s.searchOpen);
   const setOpen = useUiStore((s) => s.setSearchOpen);
   const vaultPath = useSettingsStore((s) => s.vaultPath);
@@ -36,7 +40,6 @@ const SearchBar = () => {
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
 
   useEffect(() => {
     if (open) {
@@ -60,11 +63,13 @@ const SearchBar = () => {
       try {
         const results = await vaultApi.searchVault(vaultPath, query);
         if (!cancelled) {
+          setFailed(false);
           setHits(results);
           setSelected(0);
         }
       } catch (e) {
         if (!cancelled) {
+          setFailed(true);
           console.error("search failed:", e);
         }
       }
@@ -74,7 +79,7 @@ const SearchBar = () => {
       cancelled = true;
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [query, open, vaultPath]);
+  }, [query, open, vaultPath, revision]);
 
   const openHit = (hit: SearchHit) => {
     setOpen(false);
@@ -118,12 +123,17 @@ const SearchBar = () => {
           />
         </div>
         <div className="max-h-[50vh] overflow-y-auto p-1">
+          {(degraded || failed) && (
+            <p role="status" className="p-2 text-xs text-muted-foreground">
+              {failed ? t.indexFailed : t.watchFallback}
+            </p>
+          )}
           {hits.map((hit, i) => (
             <button
               key={`${hit.path}:${hit.line_number}:${i}`}
               className={cn(
                 "flex w-full flex-col gap-0.5 rounded-md px-3 py-2 text-left",
-                i === selected && "bg-accent text-accent-foreground"
+                i === selected && "bg-accent text-accent-foreground",
               )}
               onMouseEnter={() => setSelected(i)}
               onClick={() => openHit(hit)}

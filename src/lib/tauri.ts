@@ -2,6 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Frontmatter, NoteFile, SearchHit, TreeNode } from "@/types/vault";
 
 export const vaultApi = {
+  watch: (vault: string, session: string) => invoke<void>("watch_vault", { vault, session }),
+  refresh: (session: string) => invoke<void>("refresh_vault", { session }),
+  unwatch: (session: string) => invoke<void>("unwatch_vault", { session }),
   ensureDefaultVault: () => invoke<string>("ensure_default_vault"),
   listVault: (vault: string) => invoke<TreeNode[]>("list_vault", { vault }),
   readNote: (vault: string, path: string) => invoke<NoteFile>("read_note", { vault, path }),

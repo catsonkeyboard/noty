@@ -4,7 +4,6 @@ import { CloudIcon, CloudOffIcon, FolderIcon, RefreshCwIcon } from "lucide-react
 import { useSettingsStore } from "@/store/SettingsStore";
 import { useEditorStore } from "@/store/EditorStore";
 import { useSyncStore } from "@/store/SyncStore";
-import { countWords } from "@/lib/words";
 import { useUiStore } from "@/store/UiStore";
 
 const SyncIndicator = () => {
@@ -76,7 +75,7 @@ const StatusBar = () => {
   const vaultPath = useSettingsStore((s) => s.vaultPath);
   const t = useSettingsStore((s) => s.t);
   const activePath = useEditorStore((s) => s.activePath);
-  const liveBody = useEditorStore((s) => s.liveBody);
+  const words = useEditorStore((s) => s.words);
   const frontmatter = useEditorStore((s) => s.frontmatter);
   const toast = useUiStore((s) => s.toast);
 
@@ -101,7 +100,7 @@ const StatusBar = () => {
       </div>
       {activePath && (
         <div className="flex items-center gap-4">
-          <span>{t.wordsCount.replace("{count}", String(countWords(liveBody)))}</span>
+          <span>{t.wordsCount.replace("{count}", String(words))}</span>
           {frontmatter?.updated && (
             <span title={`Created ${dayjs(frontmatter.created).format("YYYY-MM-DD HH:mm")}`}>
               {dayjs(frontmatter.updated).format("YYYY-MM-DD HH:mm")}

@@ -1,3 +1,4 @@
+import { observeVault } from "@/store/vaultChanges";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import CommandPalette from "@/components/CommandPalette";
 import { useEffect, useRef } from "react";
@@ -32,7 +33,9 @@ function App() {
   }, [hydrate]);
 
   useEffect(() => {
-    if (vaultPath) loadTree();
+    if (!vaultPath) return;
+    void loadTree();
+    return observeVault(vaultPath);
   }, [vaultPath, loadTree]);
 
   // don't lose the last debounce window of typing when the app is closed

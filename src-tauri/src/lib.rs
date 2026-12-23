@@ -31,7 +31,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(llm::LlmState::default())
         .manage(sync::SyncGuard::default())
-        .manage(vault::search::SearchIndex::new())
+        .manage(vault::watcher::ActiveVault::default())
         .invoke_handler(tauri::generate_handler![
             config::load_config,
             endpoint::binding_target,
@@ -46,7 +46,10 @@ pub fn run() {
             vault::fs_ops::rename_entry,
             vault::fs_ops::delete_entry,
             vault::fs_ops::move_entry,
-            vault::search::search_vault,
+            vault::watcher::watch_vault,
+            vault::watcher::refresh_vault,
+            vault::watcher::unwatch_vault,
+            vault::watcher::search_vault,
             llm::llm_stream,
             llm::llm_cancel,
             llm::list_models,

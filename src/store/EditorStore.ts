@@ -1,3 +1,4 @@
+import { countWords } from "@/lib/words";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { create } from "zustand";
 import type { Editor } from "@tiptap/core";
@@ -20,8 +21,12 @@ type EditorState = {
   frontmatter: Frontmatter | null;
   /** Last loaded or successfully saved Markdown. */
   body: string;
-  /** Latest markdown as typed (updated on every change) — for word count / outline. */
+  /** Synchronous for source mode, coalesced for rich text. Call latestBody for exact text. */
   liveBody: string;
+  words: number;
+  outlineBody: string;
+  latestBody: () => string;
+  markRichDirty: (read: () => string) => void;
   /** Bumped on every load so the editor can reset its content. */
   loadCounter: number;
   version: string;
@@ -50,6 +55,7 @@ type EditorState = {
   reorderTab: (from: number, to: number) => void;
   /** Re-read the active note from disk (after sync downloaded a new version). No-op when dirty. */
   reloadActive: () => Promise<void>;
+  checkExternal: (current: () => boolean) => Promise<void>;
   markDirty: (liveBody: string) => void;
   handleRename: (oldPath: string, newPath: string) => void;
   handleDelete: (path: string) => void;
@@ -59,7 +65,11 @@ const vault = () => useSettingsStore.getState().vaultPath;
 
 /** Rewrite a path affected by a rename of `from` (itself or a folder above it). */
 const remap = (path: string, from: string, to: string) =>
-  path === from ? to : path.startsWith(from + "/") ? to + path.slice(from.length) : path;
+  path === from
+    ? to
+    : path.startsWith(from + "/") || path.startsWith(from + "\\")
+      ? to + path.slice(from.length)
+      : path;
 
 const emptyNote = {
   activePath: null,
@@ -70,6 +80,8 @@ const emptyNote = {
   recoveryFailed: false,
   body: "",
   liveBody: "",
+  words: 0,
+  outlineBody: "",
   dirty: false,
   saveStatus: "idle" as const,
 };
@@ -78,24 +90,73 @@ const SAVE_DEBOUNCE_MS = 800;
 
 export const useEditorStore = create<EditorState>()((set, get) => {
   let loadSequence = 0;
+  let externalSequence = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<boolean> | undefined;
 
-  // One writer for autosave, commands, navigation, sync and window close.
-  // Re-read liveBody after each write: typing during IPC must not be lost.
+  let pending: (() => string) | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let maxTimer: ReturnType<typeof setTimeout> | undefined;
+  let editGeneration = 0;
+  const resetDraft = () => {
+    clearTimeout(idleTimer);
+    clearTimeout(maxTimer);
+    idleTimer = maxTimer = undefined;
+    pending = undefined;
+  };
+  const stats = (text: string) => ({ words: countWords(text), outlineBody: text });
+  const latestBody = () => {
+    let text: string;
+    try {
+      text = pending ? pending() : get().liveBody;
+    } catch {
+      set({ saveStatus: "error" });
+      throw new Error("markdown_serialization_failed");
+    }
+    resetDraft();
+    if (text !== get().outlineBody || text !== get().liveBody) set({ liveBody: text, ...stats(text) });
+    return text;
+  };
+  const updateDerived = () => {
+    try {
+      latestBody();
+    } catch {
+      /* Retain the failing snapshot until corrected or retried. */
+    }
+  };
+  const edit = (value: string | (() => string)) => {
+    if (!get().activePath) return;
+    ++loadSequence;
+    ++editGeneration;
+    pending = typeof value === "string" ? undefined : value;
+    set({
+      dirty: true,
+      ...(typeof value === "string" ? { liveBody: value } : {}),
+      saveStatus: writing ? "saving" : "idle",
+    });
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(updateDerived, 150);
+    maxTimer ??= setTimeout(updateDerived, 1000);
+    clearTimeout(timer);
+    if (!get().conflict) timer = setTimeout(flush, SAVE_DEBOUNCE_MS);
+  };
+
+  // New rich input may not yet have a string when an earlier IPC write returns.
   const writeDraft = async () => {
     if (get().conflict) return false;
     while (get().dirty) {
-      const { activePath, frontmatter, liveBody, loadCounter, version } = get();
+      const { activePath, frontmatter, loadCounter, version } = get();
+      const generation = editGeneration;
       const v = vault();
       if (!v || !activePath || !frontmatter) return false;
       set({ saveStatus: "saving" });
       try {
+        const liveBody = latestBody();
         const updated = await vaultApi.writeNote(v, activePath, frontmatter, liveBody, version);
         if (v !== vault() || get().loadCounter !== loadCounter || get().activePath !== activePath) {
           return false;
         }
-        const dirty = get().liveBody !== liveBody;
+        const dirty = editGeneration !== generation;
         set({
           frontmatter: updated.frontmatter,
           version: updated.version,
@@ -109,7 +170,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           set({ conflict: true, saveStatus: "error" });
         } else {
           set({ saveStatus: "error" });
-          console.error("failed to save note:", e);
+          if (!(e instanceof Error && e.message === "markdown_serialization_failed"))
+            console.error("failed to save note:", e);
         }
         return false;
       }
@@ -147,6 +209,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         frontmatter: note.frontmatter,
         body: note.body,
         liveBody: note.body,
+        ...stats(note.body),
         loadCounter: s.loadCounter + 1,
         dirty: false,
         saveStatus: "idle",
@@ -189,7 +252,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     setEditor: (editor) => set({ editor }),
     flush,
     recover: async (action) => {
-      const { conflict, recovering, activePath, frontmatter, liveBody } = get();
+      const { conflict, recovering, activePath, frontmatter } = get();
       const v = vault();
       if (!v || !conflict || recovering || !activePath || !frontmatter) return;
       const seq = ++loadSequence;
@@ -203,9 +266,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         }
         const { path, note } =
           action === "copy"
-            ? await vaultApi.saveDraftCopy(v, activePath, frontmatter, liveBody)
+            ? await vaultApi.saveDraftCopy(v, activePath, frontmatter, latestBody())
             : { path: activePath, note: await vaultApi.readNote(v, activePath) };
         if (v !== vault() || seq !== loadSequence || get().activePath !== activePath) return;
+        resetDraft();
         set((s) => ({
           activePath: path,
           tabs: s.tabs.map((p) => (p === activePath ? path : p)),
@@ -213,6 +277,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           frontmatter: note.frontmatter,
           body: note.body,
           liveBody: note.body,
+          ...stats(note.body),
           version: note.version,
           dirty: false,
           conflict: false,
@@ -225,13 +290,9 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         set({ recovering: false });
       }
     },
-    markDirty: (liveBody) => {
-      if (!get().activePath) return;
-      ++loadSequence;
-      set({ dirty: true, liveBody, saveStatus: writing ? "saving" : "idle" });
-      clearTimeout(timer);
-      if (!get().conflict) timer = setTimeout(flush, SAVE_DEBOUNCE_MS);
-    },
+    markDirty: edit,
+    markRichDirty: edit,
+    latestBody,
 
     openNote: async (path, opts) => {
       const { tabs, activePath } = get();
@@ -260,6 +321,49 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       return get().tabs.length === 0;
     },
 
+    checkExternal: async (current) => {
+      const request = ++externalSequence;
+      const v = vault();
+      const path = get().activePath;
+      if (!path || !v) return;
+      if (writing) await writing;
+      const { loadCounter, version } = get();
+      const seq = loadSequence;
+      const valid = () =>
+        current() &&
+        v === vault() &&
+        request === externalSequence &&
+        seq === loadSequence &&
+        get().loadCounter === loadCounter &&
+        get().activePath === path &&
+        get().version === version &&
+        !writing;
+      if (!valid()) return;
+      try {
+        const note = await vaultApi.readNote(v, path);
+        if (!valid() || version === note.version) return;
+        if (!get().dirty) {
+          set({
+            body: note.body,
+            liveBody: note.body,
+            ...stats(note.body),
+            frontmatter: note.frontmatter,
+            version: note.version,
+            loadCounter: loadCounter + 1,
+            saveStatus: "idle",
+          });
+          return;
+        }
+      } catch (error) {
+        if (!valid() || error !== "note_missing") return;
+        if (!get().dirty) {
+          get().handleDelete(path);
+          return;
+        }
+      }
+      clearTimeout(timer);
+      set({ conflict: true, saveStatus: "error" });
+    },
     reloadActive: async () => {
       const { activePath, dirty } = get();
       if (activePath && !dirty) await loadNote(activePath);
@@ -301,7 +405,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
 
     handleDelete: (path) => {
       ++loadSequence;
-      const keep = (t: string) => t !== path && !t.startsWith(path + "/");
+      const keep = (t: string) => t !== path && !t.startsWith(path + "/") && !t.startsWith(path + "\\");
       const { tabs, activePath, dirty, recentPaths, closedTabs } = get();
       // A remote deletion may race with typing. Keep a new local draft open.
       const removedActive = activePath && !keep(activePath) && !dirty;

@@ -5,6 +5,8 @@ import { useEditorStore } from "./EditorStore";
 import { useSettingsStore } from "./SettingsStore";
 
 type VaultState = {
+  indexRevision: number;
+  watchDegraded: boolean;
   tree: TreeNode[];
   expandedDirs: Set<string>;
   loading: boolean;
@@ -57,6 +59,8 @@ async function mutate(
 
 export const useVaultStore = create<VaultState>()((set, get) => ({
   tree: [],
+  indexRevision: 0,
+  watchDegraded: false,
   expandedDirs: new Set<string>(),
   loading: false,
   error: null,
@@ -104,15 +108,13 @@ export const useVaultStore = create<VaultState>()((set, get) => ({
     revealTimer = setTimeout(() => set({ revealedPath: null }), 1200);
   },
 
-  createNote: (dir, title) =>
-    mutate((v) => vaultApi.createNote(v, dir, title), { expand: dir }),
+  createNote: (dir, title) => mutate((v) => vaultApi.createNote(v, dir, title), { expand: dir }),
 
   createFolder: async (dir, name) => {
     await mutate((v) => vaultApi.createFolder(v, dir, name), { expand: dir });
   },
 
-  rename: (path, name) =>
-    mutate((v) => vaultApi.renameEntry(v, path, name), { existing: path }),
+  rename: (path, name) => mutate((v) => vaultApi.renameEntry(v, path, name), { existing: path }),
 
   remove: async (path) => {
     await mutate((v) => vaultApi.deleteEntry(v, path), { existing: path });

@@ -219,3 +219,71 @@ describe("EditorStore tab operations", () => {
     expect(useEditorStore.getState()).toMatchObject({ dirty: true, liveBody: "latest", conflict: true });
   });
 });
+
+describe("rich document snapshots", () => {
+  const E = useEditorStore;
+  const ipc = vi.mocked(invoke);
+  beforeEach(async () => {
+    ipc.mockReset().mockImplementation(invokeMock);
+    useSettingsStore.setState({ vaultPath: "/v" });
+    E.setState(E.getInitialState());
+    await E.getState().openNote("/v/a.md");
+  });
+  it("serializes 100 rapid updates once and keeps a shared word count", async () => {
+    vi.useFakeTimers();
+    try {
+      const serialize = vi.fn((i: number) => `draft ${i}`);
+      for (let i = 0; i < 100; i++) E.getState().markRichDirty(() => serialize(i));
+      expect(E.getState().dirty).toBe(true);
+      expect(serialize).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(serialize).toHaveBeenCalledTimes(1);
+      expect(E.getState().latestBody()).toBe("draft 99");
+      expect(E.getState().words).toBe(2);
+      await vi.advanceTimersByTimeAsync(650);
+      expect(serialize).toHaveBeenCalledTimes(1);
+      expect(ipc).toHaveBeenLastCalledWith("write_note", expect.objectContaining({ body: "draft 99" }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("drains before navigation and captures new rich input during IPC", async () => {
+    let finish!: (result: unknown) => void;
+    ipc.mockReturnValueOnce(
+      new Promise((r) => {
+        finish = r;
+      }),
+    );
+    E.getState().markRichDirty(() => "one");
+    const saving = E.getState().flush();
+    E.getState().markRichDirty(() => "two");
+    finish({ frontmatter: fm, version: "v2" });
+    await saving;
+    expect(ipc).toHaveBeenLastCalledWith(
+      "write_note",
+      expect.objectContaining({ body: "two", expectedVersion: "v2" }),
+    );
+    E.getState().markRichDirty(() => "three");
+    await E.getState().openNote("/v/b.md");
+    expect(ipc).toHaveBeenCalledWith("write_note", expect.objectContaining({ body: "three" }));
+    expect(E.getState().latestBody()).toBe("# /v/b.md");
+  });
+  it("does not navigate or commit stale body on failed serialization", async () => {
+    E.getState().markRichDirty(() => {
+      throw Error("bad markdown");
+    });
+    await E.getState().openNote("/v/b.md");
+    expect(ipc).toHaveBeenCalledTimes(1);
+    expect(E.getState()).toMatchObject({ activePath: "/v/a.md", dirty: true, saveStatus: "error" });
+    E.getState().markRichDirty(() => "retry");
+    expect(await E.getState().flush()).toBe(true);
+  });
+  it("saves the latest conflict copy before the timer fires", async () => {
+    E.setState({ conflict: true });
+    E.getState().markRichDirty(() => "new draft");
+    ipc.mockResolvedValueOnce({ path: "/v/safe.md", note: { ...note("safe"), body: "new draft" } });
+    await E.getState().recover("copy");
+    expect(ipc).toHaveBeenCalledWith("save_draft_copy", expect.objectContaining({ body: "new draft" }));
+    expect(E.getState().dirty).toBe(false);
+  });
+});

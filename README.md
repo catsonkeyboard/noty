@@ -55,6 +55,14 @@ pnpm test              # frontend (vitest): markdown roundtrip, word count
 cd src-tauri && cargo test   # backend: vault fs, frontmatter, config, SSE streaming
 ```
 
+### External edits and search
+
+Noty watches the active vault and indexes Markdown in memory. An external edit refreshes a clean note. If a local draft exists, Noty retains it and shows the conflict controls. Search waits for the first index, then queries the in-memory snapshot (up to 200 results, filenames first). Changes are batched. If native watching is unavailable, Noty periodically rescans and checks again on window focus. Hidden files, symlinks and temporary files are not indexed.
+
+Rich text is marked dirty immediately. Serialization, word counts and the outline are coalesced, but saving or switching notes still uses the latest document. For a reproducible local microbenchmark, run `cargo test --manifest-path src-tauri/Cargo.toml --locked search_timing -- --ignored --nocapture` and `NOTY_BENCH=1 pnpm exec vitest run --silent=false src/components/Editor/__tests__/serialization.test.ts` (POSIX shell).
+
+CI runs tests and builds with Node 24, pnpm 12 and stable Rust. Main branch and manual runs also compile the desktop app on macOS, Ubuntu and Windows without signing or publishing.
+
 ### Build
 
 ```bash

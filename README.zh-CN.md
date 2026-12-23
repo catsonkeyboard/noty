@@ -55,6 +55,14 @@ pnpm test              # 前端（vitest）：Markdown 往返、字数统计
 cd src-tauri && cargo test   # 后端：文件操作、frontmatter、配置、SSE 流式
 ```
 
+### 外部编辑与搜索
+
+Noty 监听当前仓库并在内存索引 Markdown。外部修改会自动刷新未编辑的笔记；有未保存草稿时保留草稿并提示冲突。搜索等待首次建索引，之后查询内存快照，文件名优先，最多 200 条。变更成批处理，原生监听不可用时定期重扫，窗口重新获得焦点也会核对。隐藏文件、符号链接和临时文件不入索引。
+
+富文本输入立即标记为已修改，Markdown 序列化、字数和大纲合并计算，保存或切换笔记时仍取最新文档。可在 POSIX 终端使用 `cargo test --manifest-path src-tauri/Cargo.toml --locked search_timing -- --ignored --nocapture` 和 `NOTY_BENCH=1 pnpm exec vitest run --silent=false src/components/Editor/__tests__/serialization.test.ts` 复现合成数据测量。
+
+CI 使用 Node 24、pnpm 12 和稳定版 Rust。主分支和手动运行额外编译 macOS、Ubuntu 和 Windows 桌面应用，不签名或发布。
+
 ### 打包
 
 ```bash

@@ -2,6 +2,7 @@ pub mod frontmatter;
 pub mod fs_ops;
 pub mod search;
 pub mod version;
+pub mod watcher;
 
 use std::path::{Path, PathBuf};
 

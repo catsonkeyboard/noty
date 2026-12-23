@@ -35,22 +35,27 @@ const AiPanel = () => {
     reset();
     let active = true;
     setKeyStatus("checking");
-    secretsApi.hasApiKey().then((has) => {
-      if (!active) return;
-      setKeyStatus(has ? "ready" : "missing");
-      if (has && mode === "summarize") {
-        const edState = useEditorStore.getState();
-        const note = edState.editor?.getMarkdown() || edState.liveBody || "";
-        const messages: ChatMessage[] = [
-          { role: "system", content: SUMMARIZE_PROMPT },
-          { role: "user", content: note },
-        ];
-        start(messages);
-      }
-    }).catch(() => {
-      if (active) setKeyStatus("error");
-    });
-    return () => { active = false; };
+    secretsApi
+      .hasApiKey()
+      .then((has) => {
+        if (!active) return;
+        setKeyStatus(has ? "ready" : "missing");
+        if (has && mode === "summarize") {
+          const edState = useEditorStore.getState();
+          const note = edState.latestBody();
+          const messages: ChatMessage[] = [
+            { role: "system", content: SUMMARIZE_PROMPT },
+            { role: "user", content: note },
+          ];
+          start(messages);
+        }
+      })
+      .catch(() => {
+        if (active) setKeyStatus("error");
+      });
+    return () => {
+      active = false;
+    };
   }, [mode, reset, start]);
 
   // keep the streaming output scrolled to the bottom
@@ -76,14 +81,10 @@ const AiPanel = () => {
 
   const insert = () => {
     if (editor) {
-      editor
-        .chain()
-        .focus()
-        .insertContent(output, { contentType: "markdown" })
-        .run();
+      editor.chain().focus().insertContent(output, { contentType: "markdown" }).run();
     } else {
       const edState = useEditorStore.getState();
-      const current = edState.liveBody;
+      const current = edState.latestBody();
       const next = current ? `${current}\n\n${output}` : output;
       edState.markDirty(next);
       void edState.flush();
@@ -92,7 +93,10 @@ const AiPanel = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-24" onClick={close}>
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-24"
+      onClick={close}
+    >
       <div
         className="flex w-[560px] max-w-[90vw] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg"
         onClick={(e) => e.stopPropagation()}
@@ -105,10 +109,7 @@ const AiPanel = () => {
             <SparklesIcon size={15} className="text-muted-foreground" />
             {mode === "ask" ? t.askAi : t.summarizeNote}
           </span>
-          <button
-            className="grid h-6 w-6 place-items-center rounded hover:bg-accent"
-            onClick={close}
-          >
+          <button className="grid h-6 w-6 place-items-center rounded hover:bg-accent" onClick={close}>
             <XIcon size={14} />
           </button>
         </div>

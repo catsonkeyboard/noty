@@ -86,7 +86,13 @@ fn entry_path(vault: &str, path: &str) -> Result<PathBuf, String> {
 #[tauri::command]
 pub fn read_note(vault: String, path: String) -> Result<NoteFile, String> {
     let path = entry_path(&vault, &path)?;
-    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let content = fs::read_to_string(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "note_missing".to_owned()
+        } else {
+            e.to_string()
+        }
+    })?;
     let (fm, body) = frontmatter::parse(&content);
     let frontmatter = fm.unwrap_or_else(Frontmatter::new_now);
     Ok(NoteFile {

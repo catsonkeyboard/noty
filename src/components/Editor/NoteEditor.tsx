@@ -16,8 +16,7 @@ type Props = {
   loadCounter: number;
   /** Full-width layout instead of the centered column. */
   wide: boolean;
-  /** Called with the current markdown on every change (caller debounces). */
-  onChangeMarkdown: (markdown: string) => void;
+  onChangeMarkdown: (read: () => string) => void;
 };
 
 /**
@@ -42,7 +41,10 @@ const NoteEditor = ({ body, loadCounter, wide, onChangeMarkdown }: Props) => {
     contentType: "markdown",
     autofocus: true,
     onUpdate: ({ editor }) => {
-      onChangeRef.current(editor.getMarkdown());
+      // Capture immutable ProseMirror state, not the mutable editor instance.
+      const doc = editor.state.doc;
+      const manager = editor.storage.markdown.manager;
+      onChangeRef.current(() => manager.serialize(doc.toJSON()));
     },
   });
 
@@ -56,7 +58,7 @@ const NoteEditor = ({ body, loadCounter, wide, onChangeMarkdown }: Props) => {
     });
     // fresh plugin state → empty undo history for the new note
     editor.view.updateState(
-      EditorState.create({ doc: editor.state.doc, plugins: editor.state.plugins })
+      EditorState.create({ doc: editor.state.doc, plugins: editor.state.plugins }),
     );
     editor.commands.focus("start", { scrollIntoView: false });
   }, [editor, loadCounter]);
@@ -73,17 +75,13 @@ const NoteEditor = ({ body, loadCounter, wide, onChangeMarkdown }: Props) => {
     <>
       <EditorContent
         editor={editor}
-        className={`noty-editor min-h-0 w-full flex-1 overflow-y-auto px-6 py-4${
-          wide ? " wide" : ""
-        }`}
+        className={`noty-editor min-h-0 w-full flex-1 overflow-y-auto px-6 py-4${wide ? " wide" : ""}`}
       />
       {editor && (
         <BubbleMenu
           editor={editor}
           options={{ placement: "top" }}
-          shouldShow={({ state }) =>
-            state.selection.content().size > 0 && !state.selection.empty
-          }
+          shouldShow={({ state }) => state.selection.content().size > 0 && !state.selection.empty}
         >
           <div
             className="flex items-center gap-0.5 rounded-lg border border-border bg-popover p-1 shadow-warm"
@@ -93,10 +91,30 @@ const NoteEditor = ({ body, loadCounter, wide, onChangeMarkdown }: Props) => {
             {(
               [
                 ["B", () => editor.chain().focus().toggleBold().run(), editor.isActive("bold"), t.bold],
-                ["I", () => editor.chain().focus().toggleItalic().run(), editor.isActive("italic"), t.italic],
-                ["S", () => editor.chain().focus().toggleStrike().run(), editor.isActive("strike"), t.strikeThrough],
-                ["</>", () => editor.chain().focus().toggleCode().run(), editor.isActive("code"), t.inlineCode],
-                ["H2", () => editor.chain().focus().toggleHeading({ level: 2 }).run(), editor.isActive("heading", { level: 2 }), t.heading],
+                [
+                  "I",
+                  () => editor.chain().focus().toggleItalic().run(),
+                  editor.isActive("italic"),
+                  t.italic,
+                ],
+                [
+                  "S",
+                  () => editor.chain().focus().toggleStrike().run(),
+                  editor.isActive("strike"),
+                  t.strikeThrough,
+                ],
+                [
+                  "</>",
+                  () => editor.chain().focus().toggleCode().run(),
+                  editor.isActive("code"),
+                  t.inlineCode,
+                ],
+                [
+                  "H2",
+                  () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
+                  editor.isActive("heading", { level: 2 }),
+                  t.heading,
+                ],
               ] as const
             ).map(([label, run, active, title]) => (
               <button
@@ -104,9 +122,7 @@ const NoteEditor = ({ body, loadCounter, wide, onChangeMarkdown }: Props) => {
                 title={title}
                 className={cn(
                   "h-7 min-w-7 rounded-md px-1.5 text-xs",
-                  active
-                    ? "bg-accent text-accent-foreground"
-                    : "text-foreground hover:bg-muted",
+                  active ? "bg-accent text-accent-foreground" : "text-foreground hover:bg-muted",
                 )}
                 onClick={run}
               >

@@ -4,6 +4,8 @@ export type Translations = typeof en;
 
 export const en = {
   // App / Navigation
+  indexFailed:"Index unavailable. Retry search or reopen the vault.",
+  watchFallback:"File monitoring is limited. The index will be checked periodically.",
   appName: "Noty",
   minimize: "Minimize",
   maximize: "Maximize / Restore",
@@ -190,6 +192,8 @@ export const en = {
 };
 
 export const zhCN: Translations = {
+  indexFailed:"搜索索引暂不可用，请重试或重新打开仓库。",
+  watchFallback:"文件监听受限，将定期重新核对索引。",
   appName: "Noty",
   minimize: "最小化",
   maximize: "最大化 / 还原",

@@ -3,7 +3,6 @@ import dayjs from "dayjs";
 import { useUiStore } from "@/store/UiStore";
 import { useEditorStore } from "@/store/EditorStore";
 import { useSettingsStore } from "@/store/SettingsStore";
-import { countWords } from "@/lib/words";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 
@@ -14,7 +13,7 @@ const useHeadings = (): Heading[] => {
   const editor = useEditorStore((s) => s.editor);
   const activePath = useEditorStore((s) => s.activePath);
   const loadCounter = useEditorStore((s) => s.loadCounter);
-  const liveBody = useEditorStore((s) => s.liveBody);
+  const liveBody = useEditorStore((s) => s.outlineBody);
   const [headings, setHeadings] = useState<Heading[]>([]);
 
   useEffect(() => {
@@ -29,11 +28,7 @@ const useHeadings = (): Heading[] => {
       setHeadings(found);
     };
     update();
-    editor.on("update", update);
-    return () => {
-      editor.off("update", update);
-    };
-  }, [editor, activePath, loadCounter]);
+  }, [editor, activePath, loadCounter, liveBody]);
 
   // source mode: no editor instance, parse the markdown text
   useEffect(() => {
@@ -71,7 +66,12 @@ const Outline = () => {
           title={h.text}
           onClick={() => {
             if (editor && h.pos !== null) {
-              editor.chain().focus().setTextSelection(h.pos + 1).scrollIntoView().run();
+              editor
+                .chain()
+                .focus()
+                .setTextSelection(h.pos + 1)
+                .scrollIntoView()
+                .run();
             }
           }}
         >
@@ -92,7 +92,7 @@ const Row = ({ label, value }: { label: string; value: React.ReactNode }) => (
 const Properties = () => {
   const frontmatter = useEditorStore((s) => s.frontmatter);
   const activePath = useEditorStore((s) => s.activePath);
-  const liveBody = useEditorStore((s) => s.liveBody);
+  const words = useEditorStore((s) => s.words);
   const vaultPath = useSettingsStore((s) => s.vaultPath);
   const t = useSettingsStore((s) => s.t);
 
@@ -125,7 +125,7 @@ const Properties = () => {
           )
         }
       />
-      <Row label={t.propWords} value={countWords(liveBody)} />
+      <Row label={t.propWords} value={words} />
       <Row label={t.propId} value={<span className="text-xs">{frontmatter.id}</span>} />
     </div>
   );
@@ -139,9 +139,7 @@ const RightPanel = () => {
   if (!rightPanel || !activePath) return null;
 
   return (
-    <aside
-      className={cn("h-full w-60 shrink-0 border-l border-border", "flex flex-col")}
-    >
+    <aside className={cn("h-full w-60 shrink-0 border-l border-border", "flex flex-col")}>
       <div className="border-b border-border px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         {rightPanel === "outline" ? t.outlineTitle : t.propertiesTitle}
       </div>

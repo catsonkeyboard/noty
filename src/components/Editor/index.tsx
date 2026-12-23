@@ -23,6 +23,7 @@ const EditorArea = () => {
   const activePath = useEditorStore((s) => s.activePath);
   const body = useEditorStore((s) => s.body);
   const loadCounter = useEditorStore((s) => s.loadCounter);
+  const markRichDirty = useEditorStore((s) => s.markRichDirty);
   const onChangeMarkdown = useEditorStore((s) => s.markDirty);
   const rename = useVaultStore((s) => s.rename);
   const viewMode = useUiStore((s) => s.viewMode);
@@ -91,7 +92,7 @@ const EditorArea = () => {
                     body={body}
                     loadCounter={loadCounter}
                     wide={wide}
-                    onChangeMarkdown={onChangeMarkdown}
+                    onChangeMarkdown={markRichDirty}
                   />
                 </Suspense>
               ) : (
