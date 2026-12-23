@@ -64,7 +64,7 @@ Noty watches the active vault and indexes Markdown in memory. An external edit r
 
 Rich text is marked dirty immediately. Serialization, word counts and the outline are coalesced, but saving or switching notes still uses the latest document. For a reproducible local microbenchmark, run `cargo test --manifest-path src-tauri/Cargo.toml --locked search_timing -- --ignored --nocapture` and `NOTY_BENCH=1 pnpm exec vitest run --silent=false src/components/Editor/__tests__/serialization.test.ts` (POSIX shell).
 
-CI runs tests and builds with Node 24, pnpm 12 and stable Rust. Main branch and manual runs also compile the desktop app on macOS, Ubuntu and Windows without signing or publishing.
+The **Checks** workflow runs tests and builds with Node 24, pnpm 12 and stable Rust. Main branch and manual runs also compile the desktop app on macOS, Ubuntu and Windows without producing installers.
 
 ### Build
 
@@ -73,6 +73,18 @@ pnpm tauri build
 ```
 
 Produces a platform bundle (`.app`/`.dmg` on macOS) under `src-tauri/target/release/bundle/`.
+
+### Download desktop test packages
+
+Once the workflow is on the default branch, open **Actions → Build Desktop Apps → Run workflow**, select a branch and start the build. This workflow runs only on request. Open the run summary and download the ZIP for your platform under **Artifacts** within 14 days.
+
+| Artifact | Contents |
+| --- | --- |
+| `noty-windows-x64` | NSIS installer (`.exe`) and `.msi` |
+| `noty-macos-universal` | `.dmg` and `noty.app.zip` for Apple silicon and Intel |
+| `noty-linux-x64` | `.deb`, `.rpm` and `.AppImage` built on Ubuntu 24.04 |
+
+Extract `noty.app.zip` on macOS to preserve executable permissions. On Linux, run `chmod +x ./noty_*.AppImage` in the extracted directory before launching the AppImage. These unsigned test builds are not published to GitHub Releases. macOS builds are not notarized. Your OS may warn you or block installation or launch.
 
 ## Configuration
 

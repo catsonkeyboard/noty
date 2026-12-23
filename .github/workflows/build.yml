@@ -1,0 +1,103 @@
+name: Build Desktop Apps
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.artifact }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+            artifact: noty-windows-x64
+          - os: macos-latest
+            target: universal-apple-darwin
+            bundles: app,dmg
+            artifact: noty-macos-universal
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+            artifact: noty-linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - run: npm install -g pnpm@12.21.0
+      - run: pnpm install --frozen-lockfile
+      - name: Install Linux build and packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev libxdo-dev libdbus-1-dev patchelf xdg-utils file libfuse2t64 rpm
+      - run: rustup default stable
+      - name: Install both macOS targets
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build unsigned packages
+        run: pnpm exec tauri build --ci --no-sign --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+      - name: Verify and stage packages
+        env:
+          BUNDLE_DIR: src-tauri/target/${{ matrix.target }}/release/bundle
+        run: |
+          set -euo pipefail
+          mkdir desktop-packages
+
+          stage_package() {
+            if [[ $# -ne 1 || ! -f "$1" || ! -s "$1" || -L "$1" ]]; then
+              echo "::error::Expected one non-empty package matching $*"
+              exit 1
+            fi
+            cp "$1" desktop-packages/
+          }
+
+          case "$RUNNER_OS" in
+            Windows)
+              stage_package "$BUNDLE_DIR"/nsis/noty_*-setup.exe
+              stage_package "$BUNDLE_DIR"/msi/noty_*.msi
+              ;;
+            macOS)
+              stage_package "$BUNDLE_DIR"/dmg/noty_*.dmg
+              app="$BUNDLE_DIR/macos/noty.app"
+              binary="$app/Contents/MacOS/noty"
+              if [[ ! -f "$binary" || ! -x "$binary" || ! -s "$binary" || -L "$binary" ]]; then
+                echo "::error::Missing or invalid executable at $binary"
+                exit 1
+              fi
+              for arch in arm64 x86_64; do
+                if ! lipo "$binary" -verify_arch "$arch"; then
+                  echo "::error::Missing $arch in $binary"
+                  exit 1
+                fi
+              done
+              ditto -c -k --sequesterRsrc --keepParent "$app" desktop-packages/noty.app.zip
+              test -s desktop-packages/noty.app.zip
+              ;;
+            Linux)
+              stage_package "$BUNDLE_DIR"/deb/noty_*.deb
+              stage_package "$BUNDLE_DIR"/rpm/noty-*.rpm
+              stage_package "$BUNDLE_DIR"/appimage/noty_*.AppImage
+              ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: desktop-packages/
+          if-no-files-found: error
+          retention-days: 14

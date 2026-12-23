@@ -64,7 +64,7 @@ Noty 监听当前仓库并在内存索引 Markdown。外部修改会自动刷新
 
 富文本输入立即标记为已修改，Markdown 序列化、字数和大纲合并计算，保存或切换笔记时仍取最新文档。可在 POSIX 终端使用 `cargo test --manifest-path src-tauri/Cargo.toml --locked search_timing -- --ignored --nocapture` 和 `NOTY_BENCH=1 pnpm exec vitest run --silent=false src/components/Editor/__tests__/serialization.test.ts` 复现合成数据测量。
 
-CI 使用 Node 24、pnpm 12 和稳定版 Rust。主分支和手动运行额外编译 macOS、Ubuntu 和 Windows 桌面应用，不签名或发布。
+**Checks** 工作流使用 Node 24、pnpm 12 和稳定版 Rust 运行测试与构建。主分支和手动运行时还会编译 macOS、Ubuntu 和 Windows 桌面应用，不生成安装包。
 
 ### 打包
 
@@ -73,6 +73,18 @@ pnpm tauri build
 ```
 
 产物在 `src-tauri/target/release/bundle/` 下（macOS 为 `.app` / `.dmg`）。
+
+### 下载桌面测试包
+
+工作流进入默认分支后，打开 **Actions → Build Desktop Apps → Run workflow**，选择分支并启动构建。该工作流仅手动触发。进入本次运行的摘要页，在 **Artifacts** 中下载对应平台的 ZIP，产物保留 14 天。
+
+| 产物 | 内容 |
+| --- | --- |
+| `noty-windows-x64` | NSIS 安装包（`.exe`）和 `.msi` |
+| `noty-macos-universal` | `.dmg` 和 `noty.app.zip`，同时支持 Apple 芯片和 Intel |
+| `noty-linux-x64` | 在 Ubuntu 24.04 上构建的 `.deb`、`.rpm` 和 `.AppImage` |
+
+使用 macOS 应用包时，在 Mac 上解压内层 `noty.app.zip` 以保留执行权限。使用 Linux AppImage 时，先在解压目录执行 `chmod +x ./noty_*.AppImage`。测试包未经签名，macOS 版本未经公证，系统可能提示风险或阻止安装、启动。工作流不会创建 GitHub Release。
 
 ## 配置
 
