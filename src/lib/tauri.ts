@@ -1,7 +1,77 @@
-import { invoke } from "@tauri-apps/api/core";
+import type { Language } from "./i18n";
+import { listen } from "@tauri-apps/api/event";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Frontmatter, NoteFile, SearchHit, TreeNode } from "@/types/vault";
 
+export type Theme = "dark" | "light" | "system";
+export type EditorWidth = "normal" | "wide";
+
+/** Mirrors AppConfig in src-tauri/src/config.rs (~/.noty/config.json). */
+export type AppConfig = {
+  vaultPath: string | null;
+  theme: Theme | null;
+  language: Language | null;
+  editorWidth: EditorWidth | null;
+  llm: {
+    baseUrl: string | null;
+    model: string | null;
+  };
+  webdav: {
+    url: string | null;
+    username: string | null;
+    remoteDir: string | null;
+    syncOnStart: boolean | null;
+    autoSyncIntervalMins: number | null;
+  };
+};
+
+export type LlmEvent =
+  { type: "delta"; data: string } | { type: "done" } | { type: "error"; data: string };
+
+export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+
+export type VaultUpdate = {
+  session: string;
+  paths: string[];
+  touched: string[];
+  removed: string[];
+  renames: [string, string][];
+  structure: boolean;
+  rescan: boolean;
+  degraded: boolean;
+};
+
+export type ConfigPatch = Partial<{
+  vaultPath: string;
+  language: Language;
+  theme: Theme;
+  editorWidth: EditorWidth;
+}>;
+export type ServiceRequest = (
+  { kind: "ai"; llm: AppConfig["llm"] } | { kind: "sync"; webdav: AppConfig["webdav"] }
+) & { secret: string | null; bind: boolean };
+export const configApi = {
+  load: () => invoke<AppConfig>("load_config"),
+  save: (patch: ConfigPatch) => invoke<void>("save_config", { patch }),
+  saveService: (service: ServiceRequest) => invoke<AppConfig>("save_service", { service }),
+};
+export const llmApi = {
+  models: (baseUrl: string, key: string | null) => invoke<string[]>("list_models", { baseUrl, key }),
+  cancel: (requestId: number) => invoke<void>("llm_cancel", { requestId }),
+  stream: (
+    requestId: number,
+    model: string,
+    messages: ChatMessage[],
+    onmessage: (event: LlmEvent) => void,
+  ) => {
+    const onEvent = new Channel<LlmEvent>();
+    onEvent.onmessage = onmessage;
+    return invoke<void>("llm_stream", { requestId, request: { model, messages }, onEvent });
+  },
+};
 export const vaultApi = {
+  onChanges: (receive: (value: VaultUpdate) => void) =>
+    listen<VaultUpdate>("vault://changes", (e) => receive(e.payload)),
   watch: (vault: string, session: string) => invoke<void>("watch_vault", { vault, session }),
   refresh: (session: string) => invoke<void>("refresh_vault", { session }),
   unwatch: (session: string) => invoke<void>("unwatch_vault", { session }),
@@ -30,6 +100,7 @@ export const vaultApi = {
 };
 
 export const secretsApi = {
+  bindingTarget: (url: string, username: string) => invoke<string>("binding_target", { url, username }),
   hasLegacyCredentials: () => invoke<boolean>("has_legacy_credentials"),
   migrateLegacyCredentials: () => invoke<void>("migrate_legacy_credentials"),
   status: (kind: "ai" | "sync") =>
@@ -60,7 +131,10 @@ export type SyncSummary = {
   skippedDeletes: number;
 };
 
+export type SyncProgress = { current: number; total: number; path: string };
 export const syncApi = {
+  onProgress: (receive: (value: SyncProgress) => void) =>
+    listen<SyncProgress>("sync://progress", (e) => receive(e.payload)),
   syncNow: (vault: string, manual: boolean, approval: string | null) =>
     invoke<SyncSummary>("sync_now", { vault, manual, approval }),
   testConnection: (url: string, username: string, password: string | null) =>

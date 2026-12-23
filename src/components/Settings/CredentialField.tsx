@@ -1,3 +1,4 @@
+import { errorCode } from "@/lib/ipcErrors";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { secretsApi } from "@/lib/tauri";
@@ -47,7 +48,7 @@ export function useCredential(kind: Kind, enabled: boolean) {
       await secretsApi.manage(kind, cleanupOnly);
       retry();
     } catch (err) {
-      if (err === "cleanup_pending") retry();
+      if (errorCode(err) === "cleanup_pending") retry();
       else setFailed(true);
     } finally {
       setBusy(false);

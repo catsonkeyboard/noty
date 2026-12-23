@@ -84,12 +84,10 @@ pub(super) fn migrate(path: &Path, store: &impl CredentialStore) -> Result<(), S
     fs::remove_file(path).map_err(|_| FILE_ERROR.into())
 }
 
-#[tauri::command]
 pub fn has_legacy_credentials() -> Result<bool, String> {
     exists(&legacy_path()?)
 }
 
-#[tauri::command]
 pub async fn migrate_legacy_credentials(
     app: tauri::AppHandle,
     guard: tauri::State<'_, crate::sync::SyncGuard>,

@@ -5,7 +5,7 @@ pub mod legacy;
 const SERVICE: &str = "noty";
 const LLM_KEY: &str = "llm-api-key";
 const WEBDAV_KEY: &str = "webdav-password";
-const STORE_ERROR: &str = "Cannot access the system credential store. Unlock it and retry.";
+const STORE_ERROR: &str = "credential_unavailable";
 
 trait CredentialStore {
     fn read(&self, name: &str) -> keyring::Result<String>;

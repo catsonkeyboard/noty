@@ -82,7 +82,6 @@ fn delta_from_sse_data(data: &str) -> Result<Option<String>, String> {
         .map(|s| s.to_string()))
 }
 
-#[tauri::command]
 pub async fn llm_stream(
     app: tauri::AppHandle,
     mut request: LlmRequest,
@@ -145,9 +144,8 @@ async fn run_stream(
         result=tokio::time::timeout(Duration::from_secs(60),sending)=>result.map_err(|_|"header_timeout")?.map_err(|_|"network_error")?,
     };
     if !response.status().is_success() {
-        let status = response.status();
         // Providers may echo submitted API keys in authentication errors.
-        let msg = format!("API error {status}");
+        let msg = "api_error".to_owned();
         emit(LlmEvent::Error(msg.clone()));
         return Err(msg);
     }
@@ -191,7 +189,6 @@ pub fn llm_cancel(state: State<'_, LlmState>, request_id: u64) {
         .cancel(request_id);
 }
 
-#[tauri::command]
 pub async fn list_models(
     app: tauri::AppHandle,
     base_url: String,
@@ -211,7 +208,7 @@ pub async fn list_models(
         .await
         .map_err(|_| "network_error")?;
     if !response.status().is_success() {
-        return Err(format!("API error {}", response.status()));
+        return Err("api_error".into());
     }
     let json: serde_json::Value = response.json().await.map_err(|_| "network_error")?;
     let models = json["data"]

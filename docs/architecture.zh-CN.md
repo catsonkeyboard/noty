@@ -7,11 +7,11 @@ Noty 是本地优先的桌面 Markdown 笔记应用。仓库就是用户选择�
 | 功能 | 前端入口 | Rust 实现 |
 | --- | --- | --- |
 | 仓库、目录树、移动、重命名和软删除 | `src/store/VaultStore.ts` | `src-tauri/src/vault/fs_ops.rs`；文件树删除移至仓库内 `.trash/` |
-| 富文本、源码、多标签、自动保存 | `src/components/Editor/`、`src/store/EditorStore.ts` | `src-tauri/src/vault/frontmatter.rs` 和 `fs_ops.rs` |
+| 富文本、源码、多标签、自动保存 | `src/components/Editor/`、`src/store/EditorStore.ts`、`editorPersistence.ts`、`editorTabs.ts` | `src-tauri/src/vault/frontmatter.rs` 和 `fs_ops.rs` |
 | 全文检索 | `src/components/SearchBar/` | `src-tauri/src/vault/search.rs`、`watcher.rs`；单仓库有序内存快照，按变更路径更新 |
 | 快捷键与命令面板 | `src/lib/commands.ts`、`src/hooks/useHotkeys.ts` | 通过对应的前端操作调用后端 |
 | AI 生成、摘要、停止生成 | `src/store/LlmStore.ts` | `src-tauri/src/llm.rs`；OpenAI 兼容接口，流式结果通过 Tauri Channel 返回 |
-| WebDAV 同步 | `src/App.tsx` 调度，`src/store/SyncStore.ts` 管理进度和结果 | `src-tauri/src/sync/`：`webdav.rs` 处理协议，`engine.rs` 比较和执行，`state.rs` 保存快照 |
+| WebDAV 同步 | `src/hooks/useSyncSchedule.ts` 调度，`src/store/SyncStore.ts` 管理进度和结果 | `src-tauri/src/sync/`：`webdav.rs` 处理协议，`engine.rs` 比较和执行，`state.rs` 保存快照 |
 | 设置、密钥 | `src/store/SettingsStore.ts`、`src/components/Settings/` | `src-tauri/src/config.rs`、`secrets.rs`；系统凭据库及旧版迁移策略见 README |
 
 ## 编辑与持久化
@@ -52,3 +52,17 @@ Noty 是本地优先的桌面 Markdown 笔记应用。仓库就是用户选择�
 - 搜索：把第一阶段和第二阶段的 Rust 搜索实现放在同一独立程序里，用 `rustc -O` 编译比较代码，复用本地 debug 依赖，去掉 IPC。相同的 1,000 个 Markdown 文件，每个 2,176 字节。首次查询含建索引，单次从 18.49 ms 增至 51.54 ms；随后每轮 50 次无匹配查询，三轮总耗时中位数分别为 100.90 ms 和 3.50 ms。新版首次还要计算完整内容摘要，正常热查询则不读盘。仓库中的 `search_timing` 单独测量当前实现，编译参数与对照程序不同。
 - 编辑：Vitest + happy-dom，81,388 字节 Markdown，预先产生 100 个 ProseMirror 文档版本。在同一个测试中，逐版序列化耗时 187.2 ms；将这些版本在一个合并窗口内送入保存队列并强制读取最终正文耗时 3.1 ms，序列化 1 次。两种方式的最终文本完全相同。
 - 这些数字不包含桌面渲染、网络、文件系统通知延迟或用户的实际输入间隔，不作为跨机器性能承诺。CI 检查可重复的行为与调用次数，不对耗时设硬门槛。
+
+## 维护边界
+
+- `App.tsx` 保留视图组合。`useAppLifecycle` 管理配置初始化、仓库和关闭保护；`useSyncSchedule` 注册并清理同步进度、启动任务和定时器。Store 导入不再自动订阅事件。
+- `SettingsDialog` 只在对话框打开时持有普通草稿，`GeneralSettings`、`AiSettings`、`SyncSettings` 分别渲染三页。`CredentialField` 保持秘密局部化，`useServiceSettings` 管理确认、保存和探测代次。切页清除密码，修改目标使旧连接测试失效。
+- `EditorStore` 负责文档读取、冲突恢复和外部事件，`editorPersistence` 按 Store 实例管理单一写入队列、序列化快照与定时器，`editorTabs` 处理路径和标签变换，复用读取序号和保存入口。
+- `src/lib/tauri.ts` 集中业务 IPC、Channel 与事件订阅，窗口、系统对话框使用平台 API。`src-tauri/src/ipc.rs` 在命令边界把可预期的错误转换为 `{code}`，未知错误按域脱敏，不返回原始异常。`src/lib/ipcErrors.ts` 识别旧字符串和新错误对象，映射到双语提示。新增业务码需同时覆盖两端及回归用例。
+- `yaml_serde` 处理原始文件。标准字段仍为 `id/created/updated/tags`，扩展字段通过可选的 `extraYaml` 字符串往返，前端不解析其中的整数或嵌套结构。超过 64 位且在 128 位整数范围内的文本键映射可由 `frontmatter/wide.rs` 直接序列化，避免经过只支持 64 位整数的动态值。另存时生成新的笔记身份，保留扩展值和标签。序列化失败或扩展与受管理字段冲突时拒绝写入。
+
+依赖更新与发布见[维护清单](release.zh-CN.md)。
+
+## 第三阶段构建对照（2026-12-23）
+
+相同 Node 24.15.0 和 Vite 8.4.5，在临时目录生成前端生产构建。移除 Motion、升级测试和类型工具并重构业务代码后，6 个 JS 文件总计从 1,353,127 降至 1,232,534 字节；用 Node `gzipSync` 逐文件压缩后求和从 419,862 降至 381,024 字节（减少 9.25%）。入口脚本从 402.25 kB 降至 282.12 kB。Tailwind 仅扫描 `src/` 与入口 HTML，仓库构建 CSS 从 72.07 kB 降至 55.57 kB，避免文档示例等非应用内容引入样式。以上不是桌面安装包大小，也不是启动耗时。

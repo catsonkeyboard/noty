@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { listen } from "@tauri-apps/api/event";
+import { errorCode } from "@/lib/ipcErrors";
 import { syncApi, type SyncPreview } from "@/lib/tauri";
 import { useSettingsStore } from "./SettingsStore";
 import { useVaultStore } from "./VaultStore";
@@ -61,7 +61,7 @@ export const useSyncStore = create<SyncState>()((set, get) => ({
     };
     try {
       if (!(await useEditorStore.getState().flush())) {
-        throw new Error("Could not save pending edits");
+        throw { code: "save_failed" };
       }
       if (!isCurrent()) return;
       const summary = await syncApi.syncNow(vaultPath, manual, approval ?? null);
@@ -104,17 +104,10 @@ export const useSyncStore = create<SyncState>()((set, get) => ({
       });
     } catch (e) {
       if (!isCurrent()) return;
-      set({ status: "error", lastError: String(e), progress: null });
+      set({ status: "error", lastError: errorCode(e) ?? "sync_failed", progress: null });
       // a failed run may still have downloaded/deleted files before the
       // error — refresh the tree so the UI doesn't show stale entries
       await useVaultStore.getState().loadTree();
     }
   },
 }));
-
-listen<{ current: number; total: number; path: string }>("sync://progress", (event) => {
-  if (useSyncStore.getState().status !== "syncing") return;
-  useSyncStore.setState({
-    progress: { current: event.payload.current, total: event.payload.total },
-  });
-});

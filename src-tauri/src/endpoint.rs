@@ -59,7 +59,6 @@ pub fn client() -> reqwest::ClientBuilder {
     Client::builder().redirect(reqwest::redirect::Policy::none())
 }
 
-#[tauri::command]
 pub fn binding_target(url: String, username: String) -> Result<String, String> {
     if username.chars().any(char::is_control) {
         return Err(INVALID.into());

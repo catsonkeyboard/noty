@@ -22,7 +22,6 @@ pub struct NoteFile {
     pub version: String,
 }
 
-#[tauri::command]
 pub fn ensure_default_vault(app: tauri::AppHandle) -> Result<String, String> {
     let docs = app
         .path()
@@ -33,7 +32,6 @@ pub fn ensure_default_vault(app: tauri::AppHandle) -> Result<String, String> {
     Ok(vault.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
 pub fn list_vault(vault: String) -> Result<Vec<TreeNode>, String> {
     let root = Path::new(&vault)
         .canonicalize()
@@ -83,7 +81,6 @@ fn entry_path(vault: &str, path: &str) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
-#[tauri::command]
 pub fn read_note(vault: String, path: String) -> Result<NoteFile, String> {
     let path = entry_path(&vault, &path)?;
     let content = fs::read_to_string(&path).map_err(|e| {
@@ -102,7 +99,6 @@ pub fn read_note(vault: String, path: String) -> Result<NoteFile, String> {
     })
 }
 
-#[tauri::command]
 pub fn write_note(
     vault: String,
     path: String,
@@ -112,11 +108,11 @@ pub fn write_note(
 ) -> Result<NoteFile, String> {
     let _lock = crate::storage::writer()?;
     let path = entry_path(&vault, &path)?;
-    frontmatter.updated = chrono::Utc::now().to_rfc3339();
-    if frontmatter.id.is_empty() {
-        frontmatter.id = uuid::Uuid::new_v4().to_string();
+    frontmatter.fields.updated = chrono::Utc::now().to_rfc3339();
+    if frontmatter.fields.id.is_empty() {
+        frontmatter.fields.id = uuid::Uuid::new_v4().to_string();
     }
-    let content = frontmatter::serialize(&frontmatter, &body);
+    let content = frontmatter::serialize(&frontmatter, &body)?;
     if !path.is_file() {
         return Err("note_conflict".into());
     }
@@ -133,7 +129,6 @@ pub struct DraftCopy {
     path: String,
     note: NoteFile,
 }
-#[tauri::command]
 pub fn save_draft_copy(
     vault: String,
     path: String,
@@ -152,11 +147,11 @@ pub fn save_draft_copy(
         .unwrap_or("note");
     let target = dedupe_path(dir, &format!("{stem} (draft)"), Some("md"));
     let target = entry_path(&vault, target.to_str().ok_or("invalid path")?)?;
-    let frontmatter = Frontmatter {
-        tags: frontmatter.tags,
-        ..Frontmatter::new_now()
-    };
-    let content = frontmatter::serialize(&frontmatter, &body);
+    let mut copy = Frontmatter::new_now();
+    copy.fields.tags = frontmatter.fields.tags;
+    copy.extra_yaml = frontmatter.extra_yaml;
+    let frontmatter = copy;
+    let content = frontmatter::serialize(&frontmatter, &body)?;
     crate::storage::commit(&target, content.as_bytes(), None)?;
     Ok(DraftCopy {
         path: target.to_string_lossy().into(),
@@ -201,7 +196,6 @@ fn dedupe_path(dir: &Path, stem: &str, extension: Option<&str>) -> PathBuf {
     candidate
 }
 
-#[tauri::command]
 pub fn create_note(vault: String, dir: String, title: String) -> Result<String, String> {
     let _lock = crate::storage::writer()?;
     let dir = resolve_in_vault(&vault, &dir)?;
@@ -211,12 +205,11 @@ pub fn create_note(vault: String, dir: String, title: String) -> Result<String, 
     let stem = slugify(&title);
     let path = dedupe_path(&dir, &stem, Some("md"));
     let fm = Frontmatter::new_now();
-    let content = frontmatter::serialize(&fm, "");
+    let content = frontmatter::serialize(&fm, "")?;
     crate::storage::commit(&path, content.as_bytes(), None)?;
     Ok(path.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
 pub fn create_folder(vault: String, dir: String, name: String) -> Result<String, String> {
     let _lock = crate::storage::writer()?;
     let dir = resolve_in_vault(&vault, &dir)?;
@@ -228,7 +221,6 @@ pub fn create_folder(vault: String, dir: String, name: String) -> Result<String,
     Ok(path.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
 pub fn rename_entry(vault: String, path: String, new_name: String) -> Result<String, String> {
     let _lock = crate::storage::writer()?;
     let path = entry_path(&vault, &path)?;
@@ -258,7 +250,6 @@ pub fn rename_entry(vault: String, path: String, new_name: String) -> Result<Str
 /// Soft-delete: move the entry into `<vault>/.trash/` instead of removing it
 /// from disk. The hidden `.trash` dir is skipped by listing, search and sync.
 /// Entries already inside `.trash` (or `.trash` itself) are removed for real.
-#[tauri::command]
 pub fn delete_entry(vault: String, path: String) -> Result<(), String> {
     let _lock = crate::storage::writer()?;
     let path = entry_path(&vault, &path)?;
@@ -303,7 +294,6 @@ pub fn trash_file(root: &Path, path: &Path) -> Result<(), String> {
     fs::rename(path, &target).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
 pub fn move_entry(vault: String, from: String, to_dir: String) -> Result<String, String> {
     let _lock = crate::storage::writer()?;
     let from = entry_path(&vault, &from)?;
@@ -452,7 +442,7 @@ mod revision_tests {
         let a = copy();
         let b = copy();
         assert_ne!(a.path, b.path);
-        assert_ne!(a.note.frontmatter.id, b.note.frontmatter.id);
+        assert_ne!(a.note.frontmatter.fields.id, b.note.frontmatter.fields.id);
         assert_eq!(read_note(v, a.path).unwrap().body, "draft");
     }
     #[cfg(unix)]
@@ -483,4 +473,87 @@ fn file_targets_reject_root() {
     assert!(rename_entry(v, String::new(), "renamed".into()).is_err());
     assert!(root.exists());
     assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+}
+
+#[cfg(test)]
+#[test]
+fn metadata_survives_ipc_save_and_recovery_copy() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().to_string_lossy().to_string();
+    let p = d.path().join("old.md");
+    let original="---\r\nid: legacy\r\ncreated: 2025-10-04T14:03:00Z\r\ntags: [中文, example]\r\npriority: '0001'\r\nextraYaml: keep-me\r\ncustom:\r\n  enabled: true\r\n  data: [null, 9007199254740993]\r\n---\r\n原文\r\nsecond line\r\n";
+    fs::write(&p, original).unwrap();
+    let note = read_note(root.clone(), "old.md".into()).unwrap();
+    assert_eq!(note.body, "原文\r\nsecond line\r\n");
+    let payload = serde_json::to_value(&note.frontmatter).unwrap();
+    assert_eq!(payload["id"], "legacy");
+    assert_eq!(payload["tags"][0], "中文");
+    let fm = serde_json::from_value(payload).unwrap();
+    let saved = write_note(
+        root.clone(),
+        "old.md".into(),
+        fm,
+        "edited".into(),
+        note.version,
+    )
+    .unwrap();
+    let copy = save_draft_copy(root, "old.md".into(), saved.frontmatter, "draft".into()).unwrap();
+    for (path, body) in [(p, "edited"), (PathBuf::from(copy.path), "draft")] {
+        let text = fs::read_to_string(path).unwrap();
+        let (yaml, rest) = text
+            .strip_prefix("---\n")
+            .unwrap()
+            .split_once("\n---\n")
+            .unwrap();
+        assert_eq!(rest, body);
+        let value: yaml_serde::Value = yaml_serde::from_str(yaml).unwrap();
+        assert_eq!(value["priority"].as_str(), Some("0001"));
+        assert_eq!(value["extraYaml"].as_str(), Some("keep-me"));
+        assert_eq!(value["custom"]["enabled"].as_bool(), Some(true));
+        assert!(value["custom"]["data"][0].is_null());
+        assert_eq!(value["custom"]["data"][1].as_u64(), Some(9007199254740993));
+        assert_eq!(value["id"].as_str() == Some("legacy"), body == "edited");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn wide_ids_are_not_downgraded_to_body_or_rounded_on_save() {
+    #[derive(serde::Deserialize)]
+    struct Metadata {
+        external_id: u128,
+        nested: Vec<i128>,
+        tags: Vec<String>,
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path().to_string_lossy().to_string();
+    let path = dir.path().join("wide.md");
+    let input="---\nid: legacy\ntags: [keep]\nexternal_id: 18446744073709551616\nnested: [-9223372036854775809]\n---\nbody";
+    fs::write(&path, input).unwrap();
+    let note = read_note(v.clone(), "wide.md".into()).unwrap();
+    assert_eq!(note.body, "body");
+    assert_eq!(note.frontmatter.fields.id, "legacy");
+    let fm = serde_json::from_value(serde_json::to_value(&note.frontmatter).unwrap()).unwrap();
+    let saved = write_note(
+        v.clone(),
+        "wide.md".into(),
+        fm,
+        "edited".into(),
+        note.version,
+    )
+    .unwrap();
+    let copy = save_draft_copy(v, "wide.md".into(), saved.frontmatter, "draft".into()).unwrap();
+    for file in [path, PathBuf::from(copy.path)] {
+        let text = fs::read_to_string(file).unwrap();
+        let header = text
+            .strip_prefix("---\n")
+            .unwrap()
+            .split_once("\n---\n")
+            .unwrap()
+            .0;
+        let data: Metadata = yaml_serde::from_str(header).unwrap();
+        assert_eq!(data.external_id, 18446744073709551616);
+        assert_eq!(data.nested, [-9223372036854775809]);
+        assert_eq!(data.tags, ["keep"]);
+    }
 }

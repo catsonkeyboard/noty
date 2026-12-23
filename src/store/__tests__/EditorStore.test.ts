@@ -287,3 +287,16 @@ describe("rich document snapshots", () => {
     expect(E.getState().dirty).toBe(false);
   });
 });
+
+it("keeps the draft when a structured conflict blocks navigation", async () => {
+  const E = useEditorStore;
+  vi.mocked(invoke).mockReset().mockImplementation(invokeMock);
+  useSettingsStore.setState({ vaultPath: "/v" });
+  E.setState(E.getInitialState());
+  await E.getState().openNote("/v/note.md");
+  E.getState().markDirty("draft");
+  vi.mocked(invoke).mockRejectedValueOnce({ code: "note_conflict" });
+  expect(await E.getState().flush()).toBe(false);
+  expect(E.getState()).toMatchObject({ conflict: true, dirty: true, liveBody: "draft" });
+  expect(await E.getState().closeAll()).toBe(false);
+});

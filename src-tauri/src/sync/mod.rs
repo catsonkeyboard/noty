@@ -11,7 +11,6 @@ use tauri::{AppHandle, Emitter, Manager, State};
 #[derive(Default)]
 pub struct SyncGuard(pub tokio::sync::Mutex<()>);
 
-#[tauri::command]
 pub async fn sync_now(
     app: AppHandle,
     guard: State<'_, SyncGuard>,
@@ -65,14 +64,18 @@ pub async fn sync_now(
     }
     match &result {
         Ok(summary) => app.emit("sync://done", summary).ok(),
-        Err(e) => app.emit("sync://error", e.clone()).ok(),
+        Err(e) => app
+            .emit(
+                "sync://error",
+                crate::ipc::CommandError::new(e, "sync_failed"),
+            )
+            .ok(),
     };
     result
 }
 
 /// Probe URL + credentials. `password: None` / empty falls back to the
 /// password already stored in the keychain.
-#[tauri::command]
 pub async fn webdav_test_connection(
     app: AppHandle,
     url: String,

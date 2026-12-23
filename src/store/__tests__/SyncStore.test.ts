@@ -57,7 +57,7 @@ describe("SyncStore", () => {
     vi.mocked(invoke).mockRejectedValue("boom");
     await useSyncStore.getState().syncNow();
     expect(useSyncStore.getState().status).toBe("error");
-    expect(useSyncStore.getState().lastError).toContain("boom");
+    expect(useSyncStore.getState().lastError).toBe("sync_failed");
   });
 
   it("does nothing when webdav is not configured", async () => {

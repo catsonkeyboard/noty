@@ -126,4 +126,37 @@ describe("credential handling", () => {
       vi.restoreAllMocks();
     },
   );
+  it("does not show success for the old server after editing the URL", async () => {
+    let done!: (value: unknown) => void;
+    ipc
+      .mockResolvedValueOnce({ state: "bound", cleanup: false })
+      .mockReturnValueOnce(
+        new Promise((r) => {
+          done = r;
+        }),
+      )
+      .mockResolvedValueOnce({ state: "bound", cleanup: false });
+    useSettingsStore.setState({ webdavUrl: "https://original.test" });
+    useUiStore.getState().setSettingsOpen(true);
+    await act(async () => root.render(<SettingsDialog />));
+    const click = (name: string) =>
+      [...container.querySelectorAll("button")].find((b) => b.textContent === name)!.click();
+    await act(async () => click(en.tabSync));
+    await act(async () => click(en.testConnection));
+    const url = container.querySelector<HTMLInputElement>('input[placeholder^="https://dav"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        url,
+        "https://changed.test",
+      );
+      url.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => done(undefined));
+    expect(container.textContent).not.toContain(en.connected);
+    await act(async () => click(en.tabGeneral));
+    await act(async () => click(en.tabSync));
+    expect(container.querySelector<HTMLInputElement>('input[placeholder^="https://dav"]')!.value).toBe(
+      "https://changed.test",
+    );
+  });
 });

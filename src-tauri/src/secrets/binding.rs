@@ -236,7 +236,6 @@ pub struct Status {
     state: &'static str,
     cleanup: bool,
 }
-#[tauri::command]
 pub async fn credential_status(app: AppHandle, kind: Kind) -> Result<Status, String> {
     let _lock = config::MUTATION.lock().map_err(|_| STORE_ERROR)?;
     let c = config::load_config(app)?;
@@ -260,7 +259,6 @@ pub async fn credential_status(app: AppHandle, kind: Kind) -> Result<Status, Str
     })
 }
 
-#[tauri::command]
 pub async fn manage_credential(
     app: AppHandle,
     guard: State<'_, SyncGuard>,
@@ -296,7 +294,6 @@ pub struct Service {
     secret: Option<String>,
     bind: bool,
 }
-#[tauri::command]
 pub async fn save_service(
     app: AppHandle,
     guard: State<'_, SyncGuard>,

@@ -10,6 +10,8 @@ export type Frontmatter = {
   created: string;
   updated: string;
   tags: string[];
+  /** Opaque YAML; only Rust interprets extension fields. */
+  extraYaml?: string;
 };
 
 export type NoteFile = {

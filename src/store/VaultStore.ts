@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/ipcErrors";
 import { create } from "zustand";
 import { vaultApi } from "@/lib/tauri";
 import type { TreeNode } from "@/types/vault";
@@ -52,7 +53,8 @@ async function mutate(
     await store.loadTree();
     return vault() === root && result ? result : null;
   } catch (e) {
-    if (vault() === root) useVaultStore.setState({ error: String(e) });
+    if (vault() === root)
+      useVaultStore.setState({ error: errorMessage(e, useSettingsStore.getState().t, "fileError") });
     return null;
   }
 }
@@ -75,7 +77,8 @@ export const useVaultStore = create<VaultState>()((set, get) => ({
       const tree = await vaultApi.listVault(v);
       if (v === vault() && request === treeRequest) set({ tree, loading: false });
     } catch (e) {
-      if (v === vault() && request === treeRequest) set({ error: String(e), loading: false });
+      if (v === vault() && request === treeRequest)
+        set({ error: errorMessage(e, useSettingsStore.getState().t, "fileError"), loading: false });
     }
   },
 

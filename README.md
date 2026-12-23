@@ -35,14 +35,14 @@ Your notes are plain `.md` files in a folder you choose (your **vault**) — no 
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) ≥ 20.19 and [pnpm](https://pnpm.io/)
+- [Node.js](https://nodejs.org/) 24.x and [pnpm](https://pnpm.io/) 12.21.0
 - [Rust](https://rustup.rs/) stable toolchain
 - Platform build tools for Tauri — see the [Tauri prerequisites guide](https://tauri.app/start/prerequisites/)
 
 ### Develop
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
@@ -51,9 +51,12 @@ On first launch you will be asked to pick a vault folder (defaults to `Documents
 ### Test
 
 ```bash
-pnpm test              # frontend (vitest): markdown roundtrip, word count
-cd src-tauri && cargo test   # backend: vault fs, frontmatter, config, SSE streaming
+pnpm typecheck
+pnpm test
+cargo test --manifest-path src-tauri/Cargo.toml --locked
 ```
+
+`pnpm typecheck` checks the app and Vite config. Tests use Vitest 5. See the [dependency and release checklist (Chinese)](docs/release.zh-CN.md).
 
 ### External edits and search
 
@@ -128,12 +131,14 @@ Regular markdown content…
 
 Files without frontmatter are opened fine — metadata is generated on first save.
 
+The `yaml_serde` frontmatter reader preserves custom fields on save and draft recovery. Values are retained, not comments, whitespace, or key order. Invalid headers are treated as body text. Upgrading does not rewrite the vault.
+
 ## Tech Stack
 
 | Layer | Tech |
 | --- | --- |
 | Shell | Tauri 2 (Rust) |
-| UI | React 19 · TypeScript · Vite 8 · Tailwind CSS 4 · shadcn/ui |
+| UI | React 19 · TypeScript 7 · Vite 8 · Tailwind CSS 4 · shadcn/ui |
 | Editor | Tiptap 3 + official markdown serialization |
 | State | Zustand 5 |
 | AI | OpenAI-compatible chat completions, streamed via Rust `reqwest` + Tauri IPC channels |

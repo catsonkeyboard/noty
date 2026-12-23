@@ -68,7 +68,6 @@ fn path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 pub fn persist(app: &tauri::AppHandle, config: &AppConfig) -> Result<(), String> {
     save_to(&path(app)?, config)
 }
-#[tauri::command]
 pub fn load_config(app: tauri::AppHandle) -> Result<AppConfig, String> {
     load_from(&path(&app)?)
 }
@@ -81,7 +80,6 @@ pub struct Patch {
     language: Option<String>,
     editor_width: Option<String>,
 }
-#[tauri::command]
 pub async fn save_config(
     app: tauri::AppHandle,
     guard: tauri::State<'_, crate::sync::SyncGuard>,

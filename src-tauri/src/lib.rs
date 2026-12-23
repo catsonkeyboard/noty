@@ -1,5 +1,6 @@
 mod config;
 mod endpoint;
+mod ipc;
 mod llm;
 mod secrets;
 mod storage;
@@ -33,33 +34,33 @@ pub fn run() {
         .manage(sync::SyncGuard::default())
         .manage(vault::watcher::ActiveVault::default())
         .invoke_handler(tauri::generate_handler![
-            config::load_config,
-            endpoint::binding_target,
-            config::save_config,
-            vault::fs_ops::ensure_default_vault,
-            vault::fs_ops::list_vault,
-            vault::fs_ops::read_note,
-            vault::fs_ops::write_note,
-            vault::fs_ops::save_draft_copy,
-            vault::fs_ops::create_note,
-            vault::fs_ops::create_folder,
-            vault::fs_ops::rename_entry,
-            vault::fs_ops::delete_entry,
-            vault::fs_ops::move_entry,
-            vault::watcher::watch_vault,
+            ipc::load_config,
+            ipc::binding_target,
+            ipc::save_config,
+            ipc::ensure_default_vault,
+            ipc::list_vault,
+            ipc::read_note,
+            ipc::write_note,
+            ipc::save_draft_copy,
+            ipc::create_note,
+            ipc::create_folder,
+            ipc::rename_entry,
+            ipc::delete_entry,
+            ipc::move_entry,
+            ipc::watch_vault,
             vault::watcher::refresh_vault,
             vault::watcher::unwatch_vault,
-            vault::watcher::search_vault,
-            llm::llm_stream,
+            ipc::search_vault,
+            ipc::llm_stream,
             llm::llm_cancel,
-            llm::list_models,
-            secrets::binding::save_service,
-            secrets::binding::credential_status,
-            secrets::binding::manage_credential,
-            secrets::legacy::has_legacy_credentials,
-            secrets::legacy::migrate_legacy_credentials,
-            sync::sync_now,
-            sync::webdav_test_connection,
+            ipc::list_models,
+            ipc::save_service,
+            ipc::credential_status,
+            ipc::manage_credential,
+            ipc::has_legacy_credentials,
+            ipc::migrate_legacy_credentials,
+            ipc::sync_now,
+            ipc::webdav_test_connection,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

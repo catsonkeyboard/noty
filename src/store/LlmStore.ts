@@ -1,12 +1,9 @@
 import { create } from "zustand";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { llmApi, type ChatMessage, type LlmEvent } from "@/lib/tauri";
+import { errorMessage } from "@/lib/ipcErrors";
 import { useSettingsStore } from "./SettingsStore";
 
-export type LlmEvent =
-  { type: "delta"; data: string } | { type: "done" } | { type: "error"; data: string };
-
-export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
-
+export type { LlmEvent, ChatMessage } from "@/lib/tauri";
 type LlmState = {
   status: "idle" | "streaming" | "done" | "error";
   output: string;
@@ -19,8 +16,7 @@ type LlmState = {
 export const useLlmStore = create<LlmState>()((set, get) => {
   let generation = 0;
   const stop = () => {
-    if (get().status === "streaming")
-      void invoke("llm_cancel", { requestId: generation }).catch(() => {});
+    if (get().status === "streaming") void llmApi.cancel(generation).catch(() => {});
   };
   return {
     status: "idle",
@@ -31,32 +27,27 @@ export const useLlmStore = create<LlmState>()((set, get) => {
       const requestId = (generation = Math.max(generation + 1, Date.now() * 1000));
       const { llmModel } = useSettingsStore.getState();
       if (!llmModel) {
-        set({ status: "error", error: "No model configured — set one in Settings → AI." });
+        set({ status: "error", error: useSettingsStore.getState().t.modelRequired });
         return;
       }
       set({ status: "streaming", output: "", error: null });
 
-      const onEvent = new Channel<LlmEvent>();
-      onEvent.onmessage = (event) => {
+      const onEvent = (event: LlmEvent) => {
         if (requestId !== generation || get().status !== "streaming") return;
         if (event.type === "delta") {
           set((s) => ({ output: s.output + event.data }));
         } else if (event.type === "done") {
           if (get().status === "streaming") set({ status: "done" });
         } else {
-          set({ status: "error", error: event.data });
+          set({ status: "error", error: errorMessage(event.data, useSettingsStore.getState().t) });
         }
       };
 
       try {
-        await invoke("llm_stream", {
-          requestId,
-          request: { model: llmModel, messages },
-          onEvent,
-        });
+        await llmApi.stream(requestId, llmModel, messages, onEvent);
       } catch (e) {
         if (requestId !== generation || get().status !== "streaming") return;
-        set({ status: "error", error: String(e) });
+        set({ status: "error", error: errorMessage(e, useSettingsStore.getState().t) });
       }
     },
 

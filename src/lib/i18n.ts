@@ -4,6 +4,16 @@ export type Translations = typeof en;
 
 export const en = {
   // App / Navigation
+  snapshotError: "Cannot read sync history. Check the snapshot and permissions.",
+  planChanged: "Files or destination changed. Review the new sync plan.",
+  noteMissing: "The note no longer exists.",
+  entryExists: "An item with that name already exists.",
+  metadataError: "Could not preserve note metadata. The file was not saved.",
+  fileError: "File operation failed. Check the path and permissions.",
+  modelRequired: "Select a model in AI settings.",
+  requestTimeout: "The request timed out. Please try again.",
+  streamFailed: "The generation stream was interrupted or invalid.",
+  networkError: "Network request failed. Check the connection.",
   indexFailed:"Index unavailable. Retry search or reopen the vault.",
   watchFallback:"File monitoring is limited. The index will be checked periodically.",
   appName: "Noty",
@@ -192,6 +202,16 @@ export const en = {
 };
 
 export const zhCN: Translations = {
+  snapshotError: "无法读取同步历史，请检查快照及权限。",
+  planChanged: "文件或目标已变化，请重新核对同步计划。",
+  noteMissing: "笔记已不存在。",
+  entryExists: "已存在同名文件或目录。",
+  metadataError: "无法保留笔记元数据，文件未保存。",
+  fileError: "文件操作失败，请检查路径和权限。",
+  modelRequired: "请先在 AI 设置中选择模型。",
+  requestTimeout: "请求超时，请重试。",
+  streamFailed: "生成内容中断或格式无效。",
+  networkError: "网络请求失败，请检查连接。",
   indexFailed:"搜索索引暂不可用，请重试或重新打开仓库。",
   watchFallback:"文件监听受限，将定期重新核对索引。",
   appName: "Noty",

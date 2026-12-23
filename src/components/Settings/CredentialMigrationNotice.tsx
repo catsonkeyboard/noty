@@ -1,3 +1,4 @@
+import { errorCode } from "@/lib/ipcErrors";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { secretsApi } from "@/lib/tauri";
@@ -12,10 +13,16 @@ export default function CredentialMigrationNotice() {
   useEffect(() => {
     let active = true;
     secretsApi.hasLegacyCredentials().then(
-      (found) => { if (active && found) setState("pending"); },
-      () => { if (active) setState("fileError"); },
+      (found) => {
+        if (active && found) setState("pending");
+      },
+      () => {
+        if (active) setState("fileError");
+      },
     );
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
   const migrate = async () => {
@@ -24,8 +31,8 @@ export default function CredentialMigrationNotice() {
       await secretsApi.migrateLegacyCredentials();
       setState("done");
     } catch (err) {
-      if (err === "legacy_conflict") setState("conflict");
-      else if (err === "legacy_file_error") setState("fileError");
+      if (errorCode(err) === "legacy_conflict") setState("conflict");
+      else if (errorCode(err) === "legacy_file_error") setState("fileError");
       else setState("storeError");
     } finally {
       window.dispatchEvent(new Event("credentials-changed"));
@@ -42,12 +49,19 @@ export default function CredentialMigrationNotice() {
     storeError: t.legacyStoreError,
   };
   return (
-    <div role="status" className="flex shrink-0 items-center justify-between gap-3 border-b bg-muted px-4 py-2 text-xs">
+    <div
+      role="status"
+      className="flex shrink-0 items-center justify-between gap-3 border-b bg-muted px-4 py-2 text-xs"
+    >
       <span>{messages[state]}</span>
       {state === "done" ? (
-        <Button variant="ghost" size="sm" onClick={() => setState("hidden")}>{t.close}</Button>
+        <Button variant="ghost" size="sm" onClick={() => setState("hidden")}>
+          {t.close}
+        </Button>
       ) : (
-        <Button size="sm" disabled={state === "busy"} onClick={migrate}>{t.migrateCredentials}</Button>
+        <Button size="sm" disabled={state === "busy"} onClick={migrate}>
+          {t.migrateCredentials}
+        </Button>
       )}
     </div>
   );

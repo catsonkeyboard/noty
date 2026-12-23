@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/ipcErrors";
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpenIcon, NotebookPenIcon } from "lucide-react";
@@ -18,7 +19,7 @@ const VaultPicker = () => {
       const path = await vaultApi.ensureDefaultVault();
       await setVaultPath(path);
     } catch (e) {
-      setError(String(e));
+      setError(errorMessage(e, useSettingsStore.getState().t, "fileError"));
     } finally {
       setBusy(false);
     }
@@ -38,8 +39,7 @@ const VaultPicker = () => {
         <NotebookPenIcon size={32} className="text-muted-foreground" />
         <h2 className="text-lg font-semibold">Welcome to Noty</h2>
         <p className="text-center text-sm text-muted-foreground">
-          Notes are stored as plain Markdown files in a folder (your vault).
-          Pick where they should live.
+          Notes are stored as plain Markdown files in a folder (your vault). Pick where they should live.
         </p>
         {error && <p className="text-xs text-destructive">{error}</p>}
         <div className="flex w-full flex-col gap-2">

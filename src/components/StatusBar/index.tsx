@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/ipcErrors";
 import dayjs from "dayjs";
 import { switchVault } from "@/store/switchVault";
 import { CloudIcon, CloudOffIcon, FolderIcon, RefreshCwIcon } from "lucide-react";
@@ -23,7 +24,7 @@ const SyncIndicator = () => {
 
   const title =
     status === "error"
-      ? `${t.syncFailedLabel}: ${lastError === "missing_root" ? t.missingRoot : lastError === "incomplete_listing" ? t.incompleteListing : lastError?.startsWith("credential_") ? t.needCredential : lastError}`
+      ? `${t.syncFailedLabel}: ${errorMessage(lastError, t, "syncFailedLabel")}`
       : status === "syncing" && progress
         ? `Syncing ${progress.current}/${progress.total}`
         : paused

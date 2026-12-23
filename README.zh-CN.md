@@ -35,14 +35,14 @@
 
 ### 环境要求
 
-- [Node.js](https://nodejs.org/) ≥ 20.19 与 [pnpm](https://pnpm.io/)
+- [Node.js](https://nodejs.org/) 24.x 与 [pnpm](https://pnpm.io/) 12.21.0
 - [Rust](https://rustup.rs/) 稳定版工具链
 - Tauri 所需的平台构建工具 — 参见 [Tauri 环境准备指南](https://tauri.app/start/prerequisites/)
 
 ### 开发
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
@@ -51,9 +51,12 @@ pnpm tauri dev
 ### 测试
 
 ```bash
-pnpm test              # 前端（vitest）：Markdown 往返、字数统计
-cd src-tauri && cargo test   # 后端：文件操作、frontmatter、配置、SSE 流式
+pnpm typecheck
+pnpm test
+cargo test --manifest-path src-tauri/Cargo.toml --locked
 ```
+
+`pnpm typecheck` 同时检查应用和 Vite 配置，测试使用 Vitest 5。详见[依赖维护与发布核对清单](docs/release.zh-CN.md)。
 
 ### 外部编辑与搜索
 
@@ -128,6 +131,8 @@ tags: []
 
 没有 frontmatter 的文件也能正常打开——首次保存时会自动生成元数据。
 
+笔记头部使用 `yaml_serde`。普通保存和冲突草稿另存会携带自定义 YAML 字段；按值保留，不保证保留注释、空白和键的顺序。无效头部作为正文处理。更新不会批量重写笔记。
+
 ## 技术栈
 
 模块职责和保存、同步的数据流见[架构说明](docs/architecture.zh-CN.md)。
@@ -135,7 +140,7 @@ tags: []
 | 层 | 技术 |
 | --- | --- |
 | 外壳 | Tauri 2（Rust） |
-| 界面 | React 19 · TypeScript · Vite 8 · Tailwind CSS 4 · shadcn/ui |
+| 界面 | React 19 · TypeScript 7 · Vite 8 · Tailwind CSS 4 · shadcn/ui |
 | 编辑器 | Tiptap 3 + 官方 Markdown 序列化 |
 | 状态管理 | Zustand 5 |
 | AI | OpenAI 兼容 chat completions，Rust `reqwest` + Tauri IPC 通道流式传输 |

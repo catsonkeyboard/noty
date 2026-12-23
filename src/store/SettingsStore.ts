@@ -1,28 +1,14 @@
 import { create } from "zustand";
-import { invoke } from "@tauri-apps/api/core";
 import { dictionaries, type Language, type Translations } from "@/lib/i18n";
 
-export type Theme = "dark" | "light" | "system";
-export type EditorWidth = "normal" | "wide";
-
-/** Mirrors AppConfig in src-tauri/src/config.rs (~/.noty/config.json). */
-type AppConfig = {
-  vaultPath: string | null;
-  theme: Theme | null;
-  language: Language | null;
-  editorWidth: EditorWidth | null;
-  llm: {
-    baseUrl: string | null;
-    model: string | null;
-  };
-  webdav: {
-    url: string | null;
-    username: string | null;
-    remoteDir: string | null;
-    syncOnStart: boolean | null;
-    autoSyncIntervalMins: number | null;
-  };
-};
+import {
+  configApi,
+  type Theme,
+  type EditorWidth,
+  type ServiceRequest,
+  type ConfigPatch,
+} from "@/lib/tauri";
+export type { Theme, EditorWidth } from "@/lib/tauri";
 
 export type WebdavSettings = {
   webdavUrl: string;
@@ -48,12 +34,7 @@ type SettingsState = {
   webdavAutoSyncIntervalMins: number;
   t: Translations;
   configError: boolean;
-  saveService: (
-    service: ({ kind: "ai"; llm: AppConfig["llm"] } | { kind: "sync"; webdav: AppConfig["webdav"] }) & {
-      secret: string | null;
-      bind: boolean;
-    },
-  ) => Promise<void>;
+  saveService: (service: ServiceRequest) => Promise<void>;
   hydrate: () => Promise<void>;
   setVaultPath: (path: string) => Promise<void>;
   setTheme: (theme: Theme) => Promise<void>;
@@ -77,17 +58,15 @@ export const useSettingsStore = create<SettingsState>()((set) => {
     queue = task.catch(() => {});
     return task;
   };
-  const persist = (
-    patch: Partial<Pick<AppConfig, "vaultPath" | "theme" | "language" | "editorWidth">>,
-  ) =>
+  const persist = (patch: ConfigPatch) =>
     enqueue(async () => {
       try {
-        await invoke("save_config", { patch });
+        await configApi.save(patch);
         set({
           ...patch,
           ...(patch.language && { t: dictionaries[patch.language] }),
           configError: false,
-        } as Partial<SettingsState>);
+        });
       } catch {
         set({ configError: true });
       }
@@ -113,7 +92,7 @@ export const useSettingsStore = create<SettingsState>()((set) => {
 
     hydrate: async () => {
       try {
-        const config = await invoke<AppConfig>("load_config");
+        const config = await configApi.load();
         const lang: Language =
           config.language === "zh-CN" || config.language === "en"
             ? config.language
@@ -145,7 +124,7 @@ export const useSettingsStore = create<SettingsState>()((set) => {
     setEditorWidth: (editorWidth) => persist({ editorWidth }),
     saveService: (service) =>
       enqueue(async () => {
-        const { llm, webdav } = await invoke<AppConfig>("save_service", { service });
+        const { llm, webdav } = await configApi.saveService(service);
         if (service.kind === "ai")
           set({ llmBaseUrl: llm.baseUrl ?? DEFAULT_BASE_URL, llmModel: llm.model ?? "" });
         else

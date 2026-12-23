@@ -20,7 +20,10 @@ describe("vault operations", () => {
     useVaultStore.setState(useVaultStore.getInitialState());
     useEditorStore.setState({
       ...useEditorStore.getInitialState(),
-      activePath: path, tabs: [path], recentPaths: [path], closedTabs: ["/vault/dir/b.md"],
+      activePath: path,
+      tabs: [path],
+      recentPaths: [path],
+      closedTabs: ["/vault/dir/b.md"],
     });
   });
 
@@ -28,21 +31,24 @@ describe("vault operations", () => {
     vi.mocked(invoke).mockRejectedValueOnce("permission denied");
     await useVaultStore.getState().remove(path);
     expect(useEditorStore.getState().activePath).toBe(path);
-    expect(useVaultStore.getState().error).toBe("permission denied");
+    expect(useVaultStore.getState().error).toBe(useSettingsStore.getState().t.fileError);
   });
 
   it("remaps active, recent and closed paths on folder rename", async () => {
     vi.mocked(invoke).mockResolvedValueOnce("/vault/new").mockResolvedValueOnce([]);
     await useVaultStore.getState().rename("/vault/dir", "new");
     expect(useEditorStore.getState()).toMatchObject({
-      activePath: "/vault/new/a.md", tabs: ["/vault/new/a.md"],
-      recentPaths: ["/vault/new/a.md"], closedTabs: ["/vault/new/b.md"],
+      activePath: "/vault/new/a.md",
+      tabs: ["/vault/new/a.md"],
+      recentPaths: ["/vault/new/a.md"],
+      closedTabs: ["/vault/new/b.md"],
     });
   });
 
   it("keeps the old vault and draft if flushing fails", async () => {
     useEditorStore.setState({
-      dirty: true, liveBody: "draft",
+      dirty: true,
+      liveBody: "draft",
       frontmatter: { id: "x", created: "", updated: "", tags: [] },
     });
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -57,7 +63,11 @@ describe("vault operations", () => {
 
   it("clears history and ignores late tree results after a vault switch", async () => {
     let finish!: (tree: unknown) => void;
-    vi.mocked(invoke).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    vi.mocked(invoke).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
     const loading = useVaultStore.getState().loadTree();
     await switchVault();
     finish([{ path }]);

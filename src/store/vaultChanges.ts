@@ -1,20 +1,10 @@
-import { listen } from "@tauri-apps/api/event";
 import { vaultApi } from "@/lib/tauri";
 import { useEditorStore } from "./EditorStore";
 import { useVaultStore } from "./VaultStore";
 import { useSettingsStore } from "./SettingsStore";
 
-export type VaultUpdate = {
-  session: string;
-  paths: string[];
-  touched: string[];
-  removed: string[];
-  renames: [string, string][];
-  structure: boolean;
-  rescan: boolean;
-  degraded: boolean;
-};
-
+import type { VaultUpdate } from "@/lib/tauri";
+export type { VaultUpdate } from "@/lib/tauri";
 const under = (path: string, parent: string) =>
   path === parent || path.startsWith(parent + "/") || path.startsWith(parent + "\\");
 export async function applyUpdate(event: VaultUpdate, current: () => boolean) {
@@ -63,7 +53,7 @@ export function observeVault(vault: string) {
   transition = transition
     .then(async () => {
       if (!current()) return;
-      unlisten = await listen<VaultUpdate>("vault://changes", ({ payload }) => {
+      unlisten = await vaultApi.onChanges((payload) => {
         if (payload.session === session) void applyUpdate(payload, current).catch(failed);
       });
       if (current()) await vaultApi.watch(vault, session);

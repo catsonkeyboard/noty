@@ -282,7 +282,6 @@ fn start(
     Ok(session)
 }
 
-#[tauri::command]
 pub fn watch_vault(
     app: AppHandle,
     state: State<'_, ActiveVault>,
@@ -321,7 +320,6 @@ pub fn unwatch_vault(state: State<'_, ActiveVault>, session: String) {
         }
     }
 }
-#[tauri::command]
 pub async fn search_vault(
     vault: String,
     query: String,
