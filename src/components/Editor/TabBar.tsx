@@ -133,13 +133,16 @@ const TabBar = () => {
           </Fragment>
         );
       })}
-      <button
-        className="mb-2 ml-1 grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent/10 hover:text-foreground"
-        title={titleWithShortcut(cmd("file.new-note")!)}
-        onClick={() => void onNewNote()}
-      >
-        <PlusIcon size={14} />
-      </button>
+      {/* Match the tabs' height and top border so both icons share a centerline. */}
+      <div className="ml-1 grid h-8 shrink-0 place-items-center border-t border-transparent">
+        <button
+          className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground hover:bg-accent/10 hover:text-foreground"
+          title={titleWithShortcut(cmd("file.new-note")!)}
+          onClick={() => void onNewNote()}
+        >
+          <PlusIcon size={14} />
+        </button>
+      </div>
     </div>
   );
 };
