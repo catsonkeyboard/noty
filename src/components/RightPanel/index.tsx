@@ -5,6 +5,7 @@ import { useEditorStore } from "@/store/EditorStore";
 import { useSettingsStore } from "@/store/SettingsStore";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
+import { vaultRelativePath } from "@/lib/vaultPaths";
 
 type Heading = { level: number; text: string; pos: number | null };
 
@@ -98,10 +99,7 @@ const Properties = () => {
 
   if (!frontmatter || !activePath) return null;
 
-  const relative =
-    vaultPath && activePath.startsWith(vaultPath + "/")
-      ? activePath.slice(vaultPath.length + 1)
-      : activePath;
+  const relative = vaultRelativePath(activePath, vaultPath);
   const fmt = (d: string) => (d ? dayjs(d).format("YYYY-MM-DD HH:mm") : "—");
 
   return (

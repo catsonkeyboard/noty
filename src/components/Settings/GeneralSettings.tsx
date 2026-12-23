@@ -4,6 +4,7 @@ import { FolderOpenIcon } from "lucide-react";
 import { switchVault } from "@/store/switchVault";
 import type { Theme } from "@/store/SettingsStore";
 import type { Language } from "@/lib/i18n";
+import { displayPath } from "@/lib/vaultPaths";
 export default function GeneralSettings() {
   const { vaultPath, theme, language, t, setTheme, setLanguage } = useSettingsStore();
   return (
@@ -12,7 +13,7 @@ export default function GeneralSettings() {
         <label className="text-sm font-medium">{t.vaultFolder}</label>
         <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate rounded-md bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
-            {vaultPath}
+            {vaultPath && displayPath(vaultPath)}
           </span>
           <Button variant="outline" size="sm" className="shrink-0" onClick={switchVault}>
             <FolderOpenIcon size={14} className="mr-1.5" />

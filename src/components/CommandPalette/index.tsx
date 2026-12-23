@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CommandIcon, FileTextIcon } from "lucide-react";
 import { buildCommands, titleWithShortcut, type Command } from "@/lib/commands";
 import { fuzzyMatch } from "@/lib/fuzzy";
+import { noteTitle, vaultRelativePath } from "@/lib/vaultPaths";
 import { formatShortcut } from "@/lib/hotkeys";
 import { useUiStore } from "@/store/UiStore";
 import { useVaultStore } from "@/store/VaultStore";
@@ -65,7 +66,7 @@ const CommandPalette = () => {
       const recent: Item[] = recentPaths.slice(0, 5).map((path) => ({
         kind: "file",
         path,
-        label: path.split("/").pop()?.replace(/\.md$/, "") ?? path,
+        label: noteTitle(path),
         hint: t.paletteRecentOpened,
       }));
       return [...recent, ...commands];
@@ -78,14 +79,14 @@ const CommandPalette = () => {
     }
     if (vaultPath) {
       for (const path of files) {
-        const rel = path.startsWith(vaultPath + "/") ? path.slice(vaultPath.length + 1) : path;
+        const rel = vaultRelativePath(path, vaultPath);
         const m = fuzzyMatch(q, rel);
         if (m) {
           scored.push({
             item: {
               kind: "file",
               path,
-              label: rel.split("/").pop()?.replace(/\.md$/, "") ?? rel,
+              label: noteTitle(path),
               hint: rel,
             },
             score: m.score,

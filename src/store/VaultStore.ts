@@ -1,6 +1,7 @@
 import { errorMessage } from "@/lib/ipcErrors";
 import { create } from "zustand";
 import { vaultApi } from "@/lib/tauri";
+import { vaultAncestors } from "@/lib/vaultPaths";
 import type { TreeNode } from "@/types/vault";
 import { useEditorStore } from "./EditorStore";
 import { useSettingsStore } from "./SettingsStore";
@@ -96,14 +97,9 @@ export const useVaultStore = create<VaultState>()((set, get) => ({
   },
 
   revealPath: (path) => {
-    const { expandedDirs } = get();
-    const next = new Set(expandedDirs);
-    // expand the dir itself and all its ancestors
-    let cur = path;
-    while (cur.includes("/")) {
-      next.add(cur);
-      cur = cur.slice(0, cur.lastIndexOf("/"));
-    }
+    const next = new Set(get().expandedDirs);
+    for (const parent of vaultAncestors(path, vault())) next.add(parent);
+    next.add(path);
     set({ expandedDirs: next, revealedPath: path });
     // clear the highlight after a beat; replacing the timer keeps
     // rapid re-reveals of the same path highlighted for the full span

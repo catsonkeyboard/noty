@@ -1,4 +1,5 @@
 import { errorMessage } from "@/lib/ipcErrors";
+import { pathName } from "@/lib/vaultPaths";
 import dayjs from "dayjs";
 import { switchVault } from "@/store/switchVault";
 import { CloudIcon, CloudOffIcon, FolderIcon, RefreshCwIcon } from "lucide-react";
@@ -81,7 +82,7 @@ const StatusBar = () => {
   const toast = useUiStore((s) => s.toast);
 
   if (!vaultPath) return null;
-  const vaultName = vaultPath.split("/").pop() ?? vaultPath;
+  const vaultName = pathName(vaultPath) || t.breadcrumbRoot;
 
   return (
     <footer className="relative flex h-6 w-full shrink-0 items-center justify-between border-t border-border bg-background px-3 text-xs text-muted-foreground select-none">
@@ -91,7 +92,7 @@ const StatusBar = () => {
       <div className="flex items-center gap-1">
         <button
           className="flex items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-accent hover:text-accent-foreground"
-          title={`${vaultPath}\nClick to switch vault`}
+          title={`${vaultName}\nClick to switch vault`}
           onClick={switchVault}
         >
           <FolderIcon size={12} />

@@ -4,6 +4,7 @@ import { useEditorStore } from "@/store/EditorStore";
 import { useVaultStore } from "@/store/VaultStore";
 import { useSettingsStore } from "@/store/SettingsStore";
 import { buildCommands, titleWithShortcut } from "@/lib/commands";
+import { noteTitle, vaultRelativePath } from "@/lib/vaultPaths";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -40,7 +41,7 @@ const TabBar = () => {
   return (
     <div className="noty-tabbar flex h-9 shrink-0 items-end overflow-x-auto border-b border-border bg-muted/40 px-2">
       {tabs.map((path, i) => {
-        const name = path.split("/").pop()?.replace(/\.md$/, "") ?? path;
+        const name = noteTitle(path);
         const active = path === activePath;
         const prevActive = i > 0 && tabs[i - 1] === activePath;
         const showDot = active && dirty;
@@ -82,7 +83,7 @@ const TabBar = () => {
                       ? "border-border bg-background text-foreground"
                       : "border-transparent text-muted-foreground hover:bg-accent/10 hover:text-foreground",
                   )}
-                  title={path}
+                  title={vaultRelativePath(path, vaultPath)}
                   onClick={() => openNote(path)}
                   onAuxClick={(e) => {
                     // middle-click closes the tab

@@ -5,6 +5,7 @@ import { useVaultStore } from "@/store/VaultStore";
 import { useEditorStore } from "@/store/EditorStore";
 import { useSettingsStore } from "@/store/SettingsStore";
 import { buildCommands, titleWithShortcut } from "@/lib/commands";
+import { pathName } from "@/lib/vaultPaths";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import TreeItem from "./TreeItem";
 import { dirPaths, filterTree } from "./filterTree";
@@ -26,7 +27,7 @@ const FileTree = () => {
   };
 
   if (!vaultPath) return null;
-  const vaultName = vaultPath.split("/").pop() ?? "Vault";
+  const vaultName = pathName(vaultPath) || t.breadcrumbRoot;
 
   const onNewNote = async () => {
     const path = await createNote(vaultPath, "Untitled");
@@ -49,7 +50,7 @@ const FileTree = () => {
     >
       <div className="flex h-full w-[260px] flex-col">
         <div className="flex items-center justify-between px-3 pt-3 pb-1">
-          <span className="truncate text-sm font-semibold" title={vaultPath}>
+          <span className="truncate text-sm font-semibold" title={vaultName}>
             {vaultName}
           </span>
           <div className="flex items-center gap-1 text-muted-foreground">

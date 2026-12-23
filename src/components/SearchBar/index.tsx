@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { SearchIcon } from "lucide-react";
 import { vaultApi } from "@/lib/tauri";
+import { vaultRelativePath } from "@/lib/vaultPaths";
 import type { SearchHit } from "@/types/vault";
 import { useVaultStore } from "@/store/VaultStore";
 import { useUiStore } from "@/store/UiStore";
@@ -88,9 +89,6 @@ const SearchBar = () => {
 
   if (!open) return null;
 
-  const relPath = (p: string) =>
-    vaultPath && p.startsWith(vaultPath) ? p.slice(vaultPath.length + 1) : p;
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-24"
@@ -139,7 +137,7 @@ const SearchBar = () => {
               onClick={() => openHit(hit)}
             >
               <span className="truncate text-xs text-muted-foreground">
-                {relPath(hit.path)}
+                {vaultRelativePath(hit.path, vaultPath)}
                 {hit.line_number > 0 && `:${hit.line_number}`}
               </span>
               <span className="truncate text-sm">
